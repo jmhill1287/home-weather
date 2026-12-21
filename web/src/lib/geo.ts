@@ -58,11 +58,47 @@ function positions(geometry: Geometry | null | undefined): number[][] {
   return out;
 }
 
-/** 0 when the point is inside, otherwise the distance to the nearest vertex (close enough for warnings). */
+/** Every ring or line in a geometry as a list of positions; a lone point is a list of one. */
+function paths(geometry: Geometry | null | undefined): number[][][] {
+  if (!geometry) return [];
+  if (geometry.type === 'GeometryCollection') return (geometry.geometries ?? []).flatMap(paths);
+  const out: number[][][] = [];
+  const walk = (x: unknown) => {
+    if (!Array.isArray(x) || !x.length) return;
+    if (typeof x[0] === 'number') out.push([x as number[]]);
+    else if (Array.isArray(x[0]) && typeof x[0][0] === 'number') out.push(x as number[][]);
+    else x.forEach(walk);
+  };
+  walk((geometry as { coordinates?: unknown }).coordinates);
+  return out;
+}
+
+const KM_PER_DEGREE = (Math.PI * EARTH_KM) / 180;
+
+/** Kilometers from a point to the segment a–b, on a flat map centered on the point. Within a few hundred miles it's off by well under 1%. */
+function segmentKm(lon: number, lat: number, a: number[], b: number[]) {
+  const kx = KM_PER_DEGREE * Math.cos(rad(lat));
+  const ax = (a[0] - lon) * kx;
+  const ay = (a[1] - lat) * KM_PER_DEGREE;
+  const dx = (b[0] - a[0]) * kx;
+  const dy = (b[1] - a[1]) * KM_PER_DEGREE;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+  return Math.hypot(ax + t * dx, ay + t * dy);
+}
+
+/**
+ * 0 when the point is inside, otherwise the distance to the nearest edge. Edges, not
+ * corners: an SPC watch is a long box with four corners, and a town 20 miles off its side
+ * can be 100 miles from every corner.
+ */
 export function distanceToKm(geometry: Geometry | null | undefined, lon: number, lat: number) {
   if (contains(geometry, lon, lat)) return 0;
   let best = Infinity;
-  for (const [x, y] of positions(geometry)) best = Math.min(best, distanceKm(lat, lon, y, x));
+  for (const path of paths(geometry)) {
+    if (path.length === 1) best = Math.min(best, distanceKm(lat, lon, path[0][1], path[0][0]));
+    for (let i = 1; i < path.length; i++) best = Math.min(best, segmentKm(lon, lat, path[i - 1], path[i]));
+  }
   return best;
 }
 

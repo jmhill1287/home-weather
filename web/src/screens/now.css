@@ -611,10 +611,10 @@
 .daily__item + .daily__item {
   border-top: 1px solid var(--fence);
 }
-/* one line at every width: name, sky, low, bar, high */
+/* one line at every width: name, sky (daytime, then night), low, bar, high */
 .daily__row {
   display: grid;
-  grid-template-columns: 3.4em 44px 3ch minmax(40px, 1fr) 3ch;
+  grid-template-columns: 3.4em 64px 3ch minmax(40px, 1fr) 3ch;
   align-items: center;
   gap: 12px;
   width: 100%;
@@ -629,6 +629,17 @@
   font-weight: 700;
 }
 .daily__sky {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.daily__sky--halves {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+  gap: 4px;
+}
+.daily__half {
   display: flex;
   flex-direction: column;
   align-items: center;

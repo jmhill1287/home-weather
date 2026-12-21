@@ -66,7 +66,8 @@ Sun over home: a white house with the sun coming up behind the roof, on sky blue
 - The hourly chart (`components/HourlyChart.tsx`, `lib/hourly.ts`) is 24 beads on strings, one an hour, all in view without scrolling. A bead's height and color are its temperature, and the high and low are labeled. The strings hang from a rail that shows the sky: it breaks where the weather changes, with an icon over each stretch and its name where that fits. Where short stretches crowd, rain and snow keep their icons first. Chance of rain or snow stands at the foot as gray bars (10% and up) with the highest labeled, and that space closes up on a dry day. Night is shaded, sunset to sunrise.
 - Dragging, tapping or the arrow keys pick an hour: its bead, string and stretch of rail light up, and the line above the chart gives the temperature, sky, chance, and sunrise or sunset. Scrolling the page over the chart doesn't change the hour. Hours past the next 24 are under each of the 10 days.
 - The radar picture (`components/RadarSnapshot.tsx`, `RadarCard.tsx`) is a still of the newest national mosaic with warnings and watches, at the zoom the Radar screen opens with (`RADAR_ZOOM`), and the time it was taken under it. Tapping it opens Radar. The map code loads after the rest of the screen, and if it can't run, a link takes its place. Map credits are on the Radar screen and in Settings, since they'd cover a third of a map that small.
-- Weather icons are one-color line icons (Lucide, `components/WxIcon.tsx`) in the text color. A day's icon only shows rain or snow when the source gives it at least a 20% chance. Rain and snow on the same day show as a wintry mix.
+- Weather icons are one-color line icons (Lucide, `components/WxIcon.tsx`) in the text color. An icon only shows rain or snow when the source gives it at least a 20% chance. Rain and snow in the same stretch show as a wintry mix.
+- Each of the 10 days has two icons, the daytime (7 AM to 7 PM) and then the night after, each with its own chance of rain or snow under it. One icon for the day let evening storms make a sunny day look stormy.
 - The 10-day bars: the whole bar is the coldest low to the warmest high of the 10 days, and the bright part is that day's low to high, colored by temperature. A white dot on today's bar is the temperature now.
 - Severe storms: one line on quiet days, linked to the Outlook. The risk ladder appears from Marginal, and moves up under right now from Slight.
 - The next-hour chart is minute by minute from Pirate Weather (home only), or 15-minute steps for 2 hours from Open-Meteo. Bars are on a log scale with NWS's light / moderate / heavy rain rates marked.
@@ -96,6 +97,7 @@ Sun over home: a white house with the sun coming up behind the roof, on sky blue
 - SPC outlook areas sit under state borders and city names; warnings, watches, discussions and reports draw on top.
 - Watches use NWS watch colors, discussions SPC's blue (lightened for the dark map), storm reports SPC's red / blue / green.
 - Tapping the map lists everything under the finger, top layer first.
+- The Outlook screen's watches, discussions and storm reports are only those within 100 miles of the place (measured to the nearest edge); the outlook areas themselves stay national. The Alerts screen lists alerts for the place and warnings within 100 miles, nothing farther.
 
 ## Radar (`src/radar/`, `screens/RadarScreen.tsx`)
 

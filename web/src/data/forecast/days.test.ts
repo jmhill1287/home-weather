@@ -100,3 +100,28 @@ describe('a day\u2019s sky from its hours', () => {
     expect(daysFromHours(likely, 'America/Chicago')[0].condition).toBe('heavy-snow');
   });
 });
+
+describe('the daytime and the night apart', () => {
+  // 7 AM Dec 24 to 7 AM Dec 25 Central: sunny all day, storms from 8 to 11 PM
+  const start = Date.parse('2026-12-24T13:00:00Z');
+  const hours = Array.from({ length: 24 }, (_, i) => ({
+    ...emptyHour(new Date(start + i * 3_600_000)),
+    tempC: 20,
+    condition: (i >= 13 && i < 16 ? 'thunderstorms' : i < 12 ? 'clear' : 'partly-cloudy') as HourWx['condition'],
+    precipChance: i >= 13 && i < 16 ? 70 : 5,
+  }));
+  const [day] = daysFromHours(hours, 'America/Chicago');
+
+  it('keeps a sunny day sunny when the storms come after dark', () => {
+    expect(day.daytime).toEqual({ condition: 'clear', precipChance: 5 });
+    expect(day.night).toEqual({ condition: 'thunderstorms', precipChance: 70 });
+  });
+  it('still calls the whole day stormy', () => {
+    expect(day.condition).toBe('thunderstorms');
+  });
+  it('leaves out a half with too few hours', () => {
+    const [short] = daysFromHours(hours.slice(0, 16), 'America/Chicago');
+    expect(short.daytime?.condition).toBe('clear');
+    expect(short.night).toBeNull();
+  });
+});

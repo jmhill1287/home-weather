@@ -48,7 +48,7 @@
     order: 3;
   }
 
-  /* alerts: for-home and nearby warnings first, then the map, then the rest */
+  /* alerts: for-home and nearby warnings first, then the map */
   .alerts {
     row-gap: var(--section-gap);
   }
@@ -62,10 +62,6 @@
     order: 2;
     height: 38vh;
     min-height: 260px;
-  }
-  .alerts__rest,
-  .alerts__details > .fresh {
-    order: 3;
   }
 }
 

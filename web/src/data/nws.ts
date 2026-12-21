@@ -297,10 +297,6 @@ export async function getWarnings(): Promise<Alerts> {
   return parseAlerts(await getJson(`${API}/alerts/active?status=actual&event=${events}`));
 }
 
-export async function getStateAlerts(state: string): Promise<Alerts> {
-  return parseAlerts(await getJson(`${API}/alerts/active?status=actual&area=${state}`));
-}
-
 // ── forecast office text (Hazardous Weather Outlook, else Area Forecast Discussion) ──
 
 export interface OfficeText {

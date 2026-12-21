@@ -87,7 +87,9 @@ function daysFromPeriods(periods: Period[], timeZone: string): DayWx[] {
       d.loC = night ? fToC(night.tempF) : null;
       d.precipChance = maxOf(day?.precipChance, night?.precipChance);
       d.windKmh = maxOf(day && windTextKmh(day.wind), night && windTextKmh(night.wind));
-      d.condition = dayNightCondition(day ? fromNwsIcon(day.icon) : null, night ? fromNwsIcon(night.icon) : null);
+      d.daytime = day ? { condition: fromNwsIcon(day.icon), precipChance: day.precipChance } : null;
+      d.night = night ? { condition: fromNwsIcon(night.icon), precipChance: night.precipChance } : null;
+      d.condition = dayNightCondition(d.daytime?.condition ?? null, d.night?.condition ?? null);
       d.text = [day, night]
         .filter((p): p is Period => !!p)
         .map((p) => `${p.name}: ${p.detailed}`)

@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import { conditionLabel } from '../data/forecast/conditions';
 import { localParts } from '../data/forecast/days';
 import { hoursOfDay, type Everyday, type EverydayDay } from '../data/forecast/everyday';
-import type { HourWx } from '../data/forecast/types';
+import type { HalfDay, HourWx } from '../data/forecast/types';
 import { chanceText, clockTime, convertWindText, cToUnit, hourLabel, rainAmount, snowAmount, temp } from '../lib/format';
 import type { Settings } from '../lib/settings';
 import { tempColor } from '../lib/tempColor';
@@ -49,6 +49,36 @@ function dayName(d: EverydayDay, i: number, now: Date, timeZone: string) {
   return new Date(`${d.date}T12:00:00Z`).toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' });
 }
 
+/** One half of a day's sky: its icon, with its chance of rain or snow under it. */
+function SkyHalf({ half, isDay }: { half: HalfDay | null; isDay: boolean }) {
+  const chance = chanceText(half?.precipChance ?? null);
+  const label = half?.condition ? conditionLabel(half.condition, isDay) : null;
+  return (
+    <span className="daily__half">
+      <WxIcon condition={half?.condition ?? null} isDay={isDay} labelled={false} />
+      {chance && (
+        <span className="daily__rain" aria-hidden="true">
+          {chance}
+        </span>
+      )}
+      {label && (
+        <span className="sr-only">
+          {isDay ? 'Day' : 'Night'}: {label}
+          {chance ? `, ${chance} chance of precipitation` : ''}.
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** "Sunny, then thunderstorms at night" for a day without NWS's own words. */
+function skyWords(d: EverydayDay) {
+  const day = d.daytime?.condition;
+  const night = d.night?.condition;
+  if (day && night && day !== night) return `${conditionLabel(day)}, then ${conditionLabel(night, false).toLowerCase()} at night`;
+  return d.condition ? conditionLabel(d.condition) : null;
+}
+
 function DayDetail({ d, e, settings, now }: { d: EverydayDay; e: Everyday; settings: Settings; now: Date }) {
   const t = (c: number | null) => temp(c == null ? null : cToUnit(c, settings.temp));
   const hours = hoursOfDay(e.hours, d.date, e.timeZone).filter((h) => h.time.getTime() > now.getTime() - 3_600_000);
@@ -79,7 +109,7 @@ function DayDetail({ d, e, settings, now }: { d: EverydayDay; e: Everyday; setti
         })
       ) : (
         <p>
-          {d.condition && `${conditionLabel(d.condition)}. `}High {t(d.hiC)}, low {t(d.loC)}
+          {skyWords(d) && `${skyWords(d)}. `}High {t(d.hiC)}, low {t(d.loC)}
           {d.precipChance != null && d.precipChance >= 10 ? `, ${Math.round(d.precipChance)}% chance of precipitation` : ''}.
         </p>
       )}
@@ -136,15 +166,22 @@ export function DailyList({ e, updated, bestFetched, currentC, error, settings, 
             <li key={d.date} className="daily__item">
               <button className="daily__row" aria-expanded={isOpen} onClick={() => setOpen(isOpen ? null : d.date)}>
                 <span className="daily__name">{dayName(d, i, now, e.timeZone)}</span>
-                <span className="daily__sky">
-                  <WxIcon condition={d.condition} />
-                  {chance && (
-                    <span className="daily__rain">
-                      {chance}
-                      <span className="sr-only"> chance of precipitation</span>
-                    </span>
-                  )}
-                </span>
+                {d.daytime || d.night ? (
+                  <span className="daily__sky daily__sky--halves">
+                    <SkyHalf half={d.daytime} isDay />
+                    <SkyHalf half={d.night} isDay={false} />
+                  </span>
+                ) : (
+                  <span className="daily__sky">
+                    <WxIcon condition={d.condition} />
+                    {chance && (
+                      <span className="daily__rain">
+                        {chance}
+                        <span className="sr-only"> chance of precipitation</span>
+                      </span>
+                    )}
+                  </span>
+                )}
                 <span className="daily__lo">
                   <span className="sr-only">Low </span>
                   {d.loC != null ? temp(t(d.loC)) : ''}

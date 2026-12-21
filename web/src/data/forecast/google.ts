@@ -140,7 +140,9 @@ function dayOf(x: Day): DayWx {
   d.windKmh = maxOf(kmh(dt?.wind?.speed), kmh(nt?.wind?.speed));
   d.gustKmh = maxOf(kmh(dt?.wind?.gust), kmh(nt?.wind?.gust));
   d.uvIndex = num(dt?.uvIndex);
-  d.condition = dayNightCondition(fromGoogleType(dt?.weatherCondition?.type), fromGoogleType(nt?.weatherCondition?.type));
+  if (dt) d.daytime = { condition: fromGoogleType(dt.weatherCondition?.type), precipChance: num(dt.precipitation?.probability?.percent) };
+  if (nt) d.night = { condition: fromGoogleType(nt.weatherCondition?.type), precipChance: num(nt.precipitation?.probability?.percent) };
+  d.condition = dayNightCondition(d.daytime?.condition ?? null, d.night?.condition ?? null);
   d.sunrise = date(x.sunEvents?.sunriseTime);
   d.sunset = date(x.sunEvents?.sunsetTime);
   d.text = dt?.weatherCondition?.description?.text ?? null;

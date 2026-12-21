@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { DayStrip } from '../components/DayStrip';
 import { Freshness } from '../components/Freshness';
 import { categoryName, MEANING } from '../components/RiskLadder';
@@ -8,12 +8,16 @@ import { REPORT_COLORS, type ReportKind } from '../data/reports';
 import { categoryAt, hazardAt, HAZARD_NAMES, hazardsForDay, outlookPage, type Hazard, type Outlook } from '../data/spc';
 import type { SpcProduct } from '../data/spcActive';
 import { clockTime, untilTime } from '../lib/format';
-import { bounds, type Geometry } from '../lib/geo';
+import { bounds, distanceKm, distanceToKm, type Geometry } from '../lib/geo';
 import { useNow } from '../lib/hooks';
 import { usePlace, type Home } from '../lib/settings';
 import { DiscussionLayer, OutlookLayers, ReportLayer, WATCH_COLORS, WatchLayer } from '../map/layers';
 import { WxMap } from '../map/WxMap';
 import './outlook.css';
+
+/** Watches, discussions and storm reports farther than this from the place aren't shown. */
+const NEAR_MILES = 100;
+const NEAR_KM = NEAR_MILES * 1.609344;
 
 const HAZARD_WORD: Record<Hazard, string> = { cat: '', torn: 'a tornado', wind: 'damaging wind', hail: 'large hail', prob: 'severe storms' };
 const HAZARD_SHORT: Record<Hazard, string> = { cat: '', torn: 'tornado', wind: 'wind', hail: 'hail', prob: 'severe' };
@@ -126,9 +130,28 @@ export default function OutlookScreen() {
 
   const outlook = useOutlook(day, hazard);
   const week = useWeek(place);
-  const watches = useWatches();
-  const mds = useDiscussions();
-  const reports = useReports();
+  const allWatches = useWatches();
+  const allMds = useDiscussions();
+  const allReports = useReports();
+
+  // only what's near the place; one without an outline is kept, since where it is isn't known
+  const lat = place?.lat;
+  const lon = place?.lon;
+  const watchesNear = useMemo(() => {
+    if (lat == null || lon == null) return allWatches.data;
+    return allWatches.data?.filter((p) => !p.geometry || distanceToKm(p.geometry, lon, lat) <= NEAR_KM);
+  }, [allWatches.data, lat, lon]);
+  const mdsNear = useMemo(() => {
+    if (lat == null || lon == null) return allMds.data;
+    return allMds.data?.filter((p) => !p.geometry || distanceToKm(p.geometry, lon, lat) <= NEAR_KM);
+  }, [allMds.data, lat, lon]);
+  const reportsNear = useMemo(() => {
+    if (lat == null || lon == null) return allReports.data;
+    return allReports.data?.filter((r) => distanceKm(lat, lon, r.lat, r.lon) <= NEAR_KM);
+  }, [allReports.data, lat, lon]);
+  const watches = { data: watchesNear, error: allWatches.error };
+  const mds = { data: mdsNear, error: allMds.error };
+  const reports = { data: reportsNear, error: allReports.error };
 
   const [show, setShow] = useState({ watches: true, mds: true, reports: true });
   const [open, setOpen] = useState<string | null>(null);
@@ -203,7 +226,7 @@ export default function OutlookScreen() {
 
         <section className="outlook__section" aria-labelledby="ol-layers-h">
           <h2 id="ol-layers-h" className="section-title">
-            On the map
+            On the map, within {NEAR_MILES} miles
           </h2>
           <label className="switch">
             <input type="checkbox" checked={show.watches} onChange={(e) => setShow({ ...show, watches: e.target.checked })} />
@@ -244,7 +267,11 @@ export default function OutlookScreen() {
           <h2 id="ol-active-h" className="section-title">
             Active watches and discussions
           </h2>
-          {watches.data && mds.data && products.length === 0 && <p className="fresh">SPC has no active watches or mesoscale discussions.</p>}
+          {watches.data && mds.data && products.length === 0 && (
+            <p className="fresh">
+              No watches or mesoscale discussions within {NEAR_MILES} miles of {where}.
+            </p>
+          )}
           {products.length > 0 && (
             <ul className="alert-list">
               {products.map((p) => {

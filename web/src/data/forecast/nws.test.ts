@@ -95,4 +95,53 @@ describe('a forecast fetched after midnight', () => {
     expect(nws.daily[1].hiC).toBeCloseTo(fToC(55));
     expect(nws.daily[1].loC).toBeCloseTo(fToC(33));
   });
+
+  it('has only a night for the evening before', () => {
+    expect(nws.daily[0].daytime).toBeNull();
+    expect(nws.daily[0].night).toEqual({ condition: 'clear', precipChance: 20 });
+    expect(nws.daily[1].daytime).toEqual({ condition: 'clear', precipChance: 20 });
+  });
+});
+
+describe('a sunny day with storms at night', () => {
+  const daily = parseForecast({
+    properties: {
+      updateTime: '2026-06-18T11:00:00+00:00',
+      periods: [
+        {
+          name: 'Thursday',
+          startTime: '2026-06-18T06:00:00-05:00',
+          endTime: '2026-06-18T18:00:00-05:00',
+          isDaytime: true,
+          temperature: 91,
+          probabilityOfPrecipitation: { value: 10 },
+          windSpeed: '5 mph',
+          windDirection: 'S',
+          icon: 'https://api.weather.gov/icons/land/day/few?size=medium',
+          shortForecast: 'Sunny',
+          detailedForecast: 'Sunny.',
+        },
+        {
+          name: 'Thursday Night',
+          startTime: '2026-06-18T18:00:00-05:00',
+          endTime: '2026-06-19T06:00:00-05:00',
+          isDaytime: false,
+          temperature: 70,
+          probabilityOfPrecipitation: { value: 60 },
+          windSpeed: '10 mph',
+          windDirection: 'SW',
+          icon: 'https://api.weather.gov/icons/land/night/tsra,60?size=medium',
+          shortForecast: 'Showers And Thunderstorms Likely',
+          detailedForecast: 'Showers and thunderstorms likely.',
+        },
+      ],
+    },
+  });
+  const [day] = fromNws({ daily, hourly: undefined, grid: undefined, timeZone: CHICAGO, fetched: new Date() })!.daily;
+
+  it('keeps each half its own sky and chance', () => {
+    expect(day.daytime).toEqual({ condition: 'clear', precipChance: 10 });
+    expect(day.night).toEqual({ condition: 'thunderstorms', precipChance: 60 });
+    expect(day.condition).toBe('thunderstorms');
+  });
 });

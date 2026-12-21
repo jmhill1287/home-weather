@@ -517,6 +517,11 @@ Notes from building it:
 - [x] The image now holds only the server and the built app
 - [x] README rewritten for this app, with credit to AtticRadar for what came from it
 
+### Phase 16: Day and night, and only what's near home (2026-12-21) (done)
+- [x] Each of the 10 days shows two icons, daytime and night, each with its own rain chance (`DayWx.daytime` and `.night`). A sunny day with storms after dark read as a stormy day.
+- [x] The Outlook screen's watches, mesoscale discussions and storm reports are only those within 100 miles of the place. Distances to an area are now to its nearest edge rather than its nearest corner, which also tightens "warnings within 100 miles" and "within 50 miles".
+- [x] The Alerts screen's "Elsewhere in (state)" list is gone, and with it the statewide alerts request.
+
 ### Order
 8 → 9 → 10 → 11, since each builds on the one before. Phase 12 doesn't depend on any of them.
 

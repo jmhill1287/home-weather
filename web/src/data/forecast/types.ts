@@ -44,6 +44,13 @@ export interface HourWx {
   isDay: boolean | null;
 }
 
+/** The sky and chance of rain or snow over half a forecast day. */
+export interface HalfDay {
+  condition: Condition | null;
+  /** 0–100 */
+  precipChance: number | null;
+}
+
 /**
  * One forecast day, read the way the NWS (and US TV weather) does: today's high, then the
  * low tonight. So `loC` is the low of the night *after* `date`, not of the night before.
@@ -66,7 +73,12 @@ export interface DayWx {
   windKmh: number | null;
   gustKmh: number | null;
   uvIndex: number | null;
+  /** one sky for the whole 7 AM to 7 AM day, wet if either half is */
   condition: Condition | null;
+  /** the daytime alone, about 7 AM to 7 PM, when the source tells the halves apart */
+  daytime: HalfDay | null;
+  /** the night after, about 7 PM to 7 AM */
+  night: HalfDay | null;
   sunrise: Date | null;
   sunset: Date | null;
   /** a provider's own words for the day, e.g. NWS's detailed forecast */
@@ -143,6 +155,8 @@ export const emptyDay = (date: string): DayWx => ({
   gustKmh: null,
   uvIndex: null,
   condition: null,
+  daytime: null,
+  night: null,
   sunrise: null,
   sunset: null,
   text: null,

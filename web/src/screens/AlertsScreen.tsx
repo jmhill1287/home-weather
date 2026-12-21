@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { AlertRow } from '../components/AlertRow';
 import { Freshness } from '../components/Freshness';
 import { milesFrom, rankAlerts, shortArea, type AlertView } from '../data/alerts';
-import { useAlerts, usePoint, useStateAlerts, useWarnings, useWatches } from '../data/queries';
+import { useAlerts, usePoint, useWarnings, useWatches } from '../data/queries';
 import { bounds } from '../lib/geo';
 import { useNow } from '../lib/hooks';
 import { usePlace } from '../lib/settings';
@@ -12,27 +12,15 @@ import './outlook.css';
 
 const NEAR_MILES = 100;
 
-const STATE_NAMES: Record<string, string> = {
-  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut',
-  DE: 'Delaware', DC: 'D.C.', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana',
-  IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts',
-  MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada',
-  NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota',
-  OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina',
-  SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington',
-  WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', PR: 'Puerto Rico',
-};
 
 export default function AlertsScreen() {
   const { home, place, where } = usePlace();
   const now = useNow();
   const point = usePoint(place);
   const tz = point.data?.timeZone;
-  const state = point.data?.state;
 
   const homeAlerts = useAlerts(place);
   const warnings = useWarnings();
-  const stateAlerts = useStateAlerts(state);
   const watches = useWatches();
 
   const [open, setOpen] = useState<string | null>(null);
@@ -45,8 +33,6 @@ export default function AlertsScreen() {
   const near = rankAlerts((warnings.data?.alerts ?? []).filter((a) => !homeIds.has(a.id))).filter(
     (v) => milesFromHome(v) <= NEAR_MILES,
   );
-  const nearIds = new Set(near.map((v) => v.alert.id));
-  const elsewhere = rankAlerts((stateAlerts.data?.alerts ?? []).filter((a) => !homeIds.has(a.id) && !nearIds.has(a.id)));
 
   const toggle = (id: string) => setOpen(open === id ? null : id);
   const showOnMap = (v: AlertView) => {
@@ -76,8 +62,7 @@ export default function AlertsScreen() {
     />
   );
 
-  const errors = [homeAlerts.error, warnings.error, stateAlerts.error].filter(Boolean) as Error[];
-  const stateName = state ? STATE_NAMES[state] ?? state : 'your state';
+  const errors = [homeAlerts.error, warnings.error].filter(Boolean) as Error[];
 
   return (
     <div className="alerts">
@@ -119,13 +104,6 @@ export default function AlertsScreen() {
           )}
         </section>
 
-        <section className="alerts__rest" aria-labelledby="al-state-h">
-          <h2 id="al-state-h" className="section-title">
-            Elsewhere in {stateName} {elsewhere.length > 0 && <span className="count">{elsewhere.length}</span>}
-          </h2>
-          {stateAlerts.data && elsewhere.length === 0 && <p className="fresh">Nothing else in effect in {stateName}.</p>}
-          {elsewhere.length > 0 && <ul className="alert-list">{elsewhere.map((v) => row(v, shortArea(v.alert.areaDesc)))}</ul>}
-        </section>
       </div>
     </div>
   );

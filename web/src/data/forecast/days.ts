@@ -2,7 +2,7 @@
 // source that only gives hours (Open-Meteo's models, NWS gridpoint amounts) goes through
 // `daysFromHours`, so their highs, lows and totals cover the same hours as everyone else's.
 import { isPrecipitating, summarize, type Condition } from './conditions';
-import { emptyDay, type DayWx, type HourWx } from './types';
+import { emptyDay, type DayWx, type HalfDay, type HourWx } from './types';
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 
@@ -59,23 +59,32 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const skyOf = (h: HourWx): Condition | null =>
   isPrecipitating(h.condition) && h.precipChance != null && h.precipChance < 20 ? 'cloudy' : h.condition;
 
+/** The sky and highest chance over part of a day, or null when too few hours cover it. */
+function half(hours: HourWx[]): HalfDay | null {
+  if (hours.length < HALF_HOURS) return null;
+  return { condition: summarize(hours.map(skyOf)), precipChance: max(values(hours, (h) => h.precipChance)) };
+}
+
 // how many hours a window needs before its high, low or total means anything
 const HI_HOURS = 9; // of 12 (7 AM to 7 PM)
 const LO_HOURS = 10; // of 13 (7 PM to 8 AM)
 const TOTAL_HOURS = 18; // of 24 (7 AM to 7 AM)
 const CHANCE_HOURS = 6;
+const HALF_HOURS = 6; // of 12, for the daytime's or the night's sky
 
 /**
  * Days from hourly data:
  *   high:   7 AM to 7 PM
  *   low:    7 PM to 8 AM the next morning (the night after the day)
  *   chance, totals, gusts, sky: 7 AM to 7 AM the next morning
+ *   daytime and night skies: 7 AM to 7 PM, and 7 PM to 7 AM
  * A day whose hours are too incomplete for a value gets null for it.
  */
 export function daysFromHours(hours: HourWx[], timeZone: string): DayWx[] {
   const day = new Map<string, HourWx[]>();
   const night = new Map<string, HourWx[]>();
   const full = new Map<string, HourWx[]>();
+  const late = new Map<string, HourWx[]>();
   const push = (m: Map<string, HourWx[]>, key: string, h: HourWx) => {
     const list = m.get(key);
     if (list) list.push(h);
@@ -88,6 +97,7 @@ export function daysFromHours(hours: HourWx[], timeZone: string): DayWx[] {
     if (hour >= 19) push(night, date, h);
     if (hour < 8) push(night, addDays(date, -1), h);
     push(full, forecastDate(h.time, timeZone), h);
+    if (hour >= 19 || hour < 7) push(late, forecastDate(h.time, timeZone), h);
   }
 
   const dates = [...new Set([...day.keys(), ...night.keys()])].sort();
@@ -114,6 +124,8 @@ export function daysFromHours(hours: HourWx[], timeZone: string): DayWx[] {
     out.gustKmh = max(values(f, (h) => h.gustKmh));
     out.uvIndex = max(values(d, (h) => h.uvIndex));
     out.condition = f.length >= CHANCE_HOURS ? summarize(f.map(skyOf)) : null;
+    out.daytime = half(d);
+    out.night = half(late.get(date) ?? []);
     if (out.hiC != null || out.loC != null || out.precipMm != null) result.push(out);
   }
   return result;

@@ -19,7 +19,6 @@ import {
   getAlerts,
   getForecast,
   getGrid,
-  getStateAlerts,
   getWarnings,
   getObservation,
   getOfficeText,
@@ -190,15 +189,6 @@ export function useWarnings() {
       return { updated: actual?.updated ?? new Date(), alerts: [...made.filter((a) => a.geometry), ...(actual?.alerts ?? [])] };
     },
     refetchInterval: MIN,
-  });
-}
-
-export function useStateAlerts(state: string | undefined) {
-  return useQuery({
-    queryKey: ['state-alerts', state],
-    queryFn: () => getStateAlerts(state!),
-    enabled: !!state,
-    refetchInterval: 2 * MIN,
   });
 }
 
