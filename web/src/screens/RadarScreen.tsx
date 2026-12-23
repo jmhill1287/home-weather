@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Segmented } from '../components/Segmented';
 import { usePoint, useWarnings, useWatches } from '../data/queries';
 import { age, clockTime, kmhToUnit, WIND_LABEL } from '../lib/format';
-import { distanceKm } from '../lib/geo';
 import { useNow } from '../lib/hooks';
 import { runWithRetry } from '../lib/retry';
 import { useHomeSevere } from '../lib/severe';
@@ -19,9 +18,10 @@ import { MosaicLayer } from '../radar/MosaicLayer';
 import { RadarLayer } from '../radar/RadarLayer';
 import { motionAt, tracking, type TimedMotion } from '../radar/relative';
 import { Scrubber } from '../radar/Scrubber';
-import { RADAR_SITES } from '../radar/sites';
+import { RADAR_SITES, sitesNear } from '../radar/sites';
 import {
   availableTilts,
+  dropOlder,
   forecastRun,
   hasLive,
   listScans,
@@ -73,6 +73,9 @@ function useScans(refs: ScanRef[] | undefined) {
   useEffect(() => {
     setError(null);
     if (!refs?.length) return;
+    // let go of scans that have left the loop
+    dropOlder(refs);
+    setLoaded((prev) => new Map([...prev].filter(([key]) => refs.some((r) => r.key === key))));
     return runWithRetry(
       [...refs].reverse(),
       async (ref, stopped) => {
@@ -172,16 +175,15 @@ export default function RadarScreen() {
   const [tiltFor, setTiltFor] = useState<Partial<Record<ProductLetter, number>>>({});
   const [chosenSite, setChosenSite] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
-  const site = chosenSite ?? point.data?.radarStation ?? 'KTLX';
+  // the weather service names each place's radar; it's nearly always the nearest, so start there while that loads
+  const nearPlace = useMemo(() => (place ? sitesNear(place) : null), [place]);
+  const site = chosenSite ?? point.data?.radarStation ?? nearPlace?.[0].id ?? 'KTLX';
   const siteInfo = RADAR_SITES.find((s) => s.id === site);
 
-  const nearby = useMemo(() => {
-    const from = place ?? siteInfo ?? { lat: 39, lon: -96 };
-    return [...RADAR_SITES]
-      .map((s) => ({ ...s, km: distanceKm(from.lat, from.lon, s.lat, s.lon) }))
-      .sort((a, b) => a.km - b.km)
-      .slice(0, 6);
-  }, [place, siteInfo]);
+  const nearby = useMemo(
+    () => (nearPlace ?? sitesNear(siteInfo ?? { lat: 39, lon: -96 })).slice(0, 6),
+    [nearPlace, siteInfo],
+  );
 
   // ── single-site scans
   const siteMode = mode !== 'mosaic';
@@ -209,6 +211,8 @@ export default function RadarScreen() {
     queryFn: () => loadLive(site, letter),
     enabled: liveEnabled,
     refetchInterval: fast ? 15_000 : 30_000,
+    // a sweep is several MB, and the worker can hand it over again
+    gcTime: 0,
   });
   const newestArchived = archived.at(-1)?.l3.time.getTime() ?? 0;
   const liveScan = liveEnabled && live.data && live.data.l3.time.getTime() > newestArchived + 30_000 ? live.data : null;

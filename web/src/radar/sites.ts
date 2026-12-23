@@ -1,5 +1,8 @@
 // WSR-88D radar sites (from api.weather.gov/radar/stations, via AtticRadar).
 // Fixed data, kept in the bundle so the radar works without another request.
+// KLIX (New Orleans) is left out: KHDC (Hammond) replaced it.
+import { distanceKm } from '../lib/geo';
+
 export interface RadarSite {
   id: string;
   name: string;
@@ -92,7 +95,6 @@ export const RADAR_SITES: RadarSite[] = [
   { id: "KLBB", name: "Lubbock", lat: 33.6541, lon: -101.8142 },
   { id: "KLCH", name: "Lake Charles", lat: 30.1253, lon: -93.2159 },
   { id: "KLGX", name: "Langley Hill", lat: 47.1169, lon: -124.1066 },
-  { id: "KLIX", name: "New Orleans", lat: 30.3367, lon: -89.8254 },
   { id: "KLNX", name: "North Platte", lat: 41.9579, lon: -100.5762 },
   { id: "KLOT", name: "Chicago", lat: 41.6044, lon: -88.0844 },
   { id: "KLRX", name: "Elko", lat: 40.7397, lon: -116.8028 },
@@ -169,3 +171,8 @@ export const RADAR_SITES: RadarSite[] = [
   { id: "RODN", name: "Kadena", lat: 26.3019, lon: 127.9097 },
   { id: "TJUA", name: "San Juan", lat: 18.1157, lon: -66.0782 },
 ];
+
+/** Every radar, nearest first. */
+export function sitesNear(from: { lat: number; lon: number }) {
+  return RADAR_SITES.map((s) => ({ ...s, km: distanceKm(from.lat, from.lon, s.lat, s.lon) })).sort((a, b) => a.km - b.km);
+}

@@ -12,15 +12,13 @@ import { stormRelative, type MeanMotion } from './relative';
 
 export type WorkerRequest =
   | { id: number; kind: 'scan'; url: string }
-  | { id: number; kind: 'live'; site: string; moment: Moment }
+  | { id: number; kind: 'live'; site: string; moment: Moment; /** the sweep already on screen, if any */ have?: string }
   | { id: number; kind: 'relative'; key: string; l3: Level3; motion: MeanMotion };
 
 // values the color scales draw transparent; leaving them out of the mesh saves memory
 const MIN_VALUE: Record<number, number> = { 153: 5, 94: 5, 161: 0.2 };
 
 const scope = self as unknown as DedicatedWorkerGlobalScope;
-// the last live sweep sent per site and moment, so unchanged sweeps aren't re-sent
-const sentLive = new Map<string, string>();
 
 function send(id: number, key: string, l3: Level3) {
   const mesh = buildMesh(l3, MIN_VALUE[l3.product] ?? -Infinity);
@@ -49,13 +47,9 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       send(req.id, req.key, stormRelative(req.l3, req.motion));
     } else {
       const live = await liveSweep(req.site, req.moment, (data) => bunzip2(data));
-      const slot = `${req.site}:${req.moment}`;
       if (!live) scope.postMessage({ id: req.id, ok: true, empty: true });
-      else if (sentLive.get(slot) === live.key) scope.postMessage({ id: req.id, ok: true, same: true, key: live.key });
-      else {
-        sentLive.set(slot, live.key);
-        send(req.id, live.key, live.sweep);
-      }
+      else if (req.have === live.key) scope.postMessage({ id: req.id, ok: true, same: true, key: live.key });
+      else send(req.id, live.key, live.sweep);
     }
   } catch (err) {
     scope.postMessage({ id: req.id, ok: false, error: (err as Error).message });

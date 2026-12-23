@@ -4,7 +4,7 @@
 // about 120 radials every few seconds, so the lowest tilt's reflectivity and dual-pol
 // sweep is complete about 35 s after the scan starts, ahead of the Level 3 files.
 // Velocity isn't taken from here (see LIVE_MOMENT in source.ts).
-// Runs in the worker; keeps what it has already downloaded.
+// Runs in the worker; keeps what it has already downloaded for the radar on screen.
 import { buildSweep, readRadials, splitTilts, type Moment, type Radial } from './level2';
 import type { Level3 } from './level3';
 
@@ -44,9 +44,36 @@ async function volumes(site: string) {
   return [...xml.matchAll(new RegExp(`<Prefix>${site}/(\\d+)/</Prefix>`, 'g'))].map((m) => Number(m[1]));
 }
 
-async function chunkKeys(site: string, volume: number) {
-  const xml = await listXml(`${CHUNKS}/?list-type=2&prefix=${site}%2F${volume}%2F`);
+/** A volume's chunks. Numbers come around again every few days, so this skips any from more than a day ago. */
+async function chunkKeys(site: string, volume: number, max?: number) {
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString().replace(/[-:]/g, '').slice(0, 15).replace('T', '-');
+  const folder = `${site}%2F${volume}%2F`;
+  const xml = await listXml(`${CHUNKS}/?list-type=2&prefix=${folder}&start-after=${folder}${dayAgo}${max ? `&max-keys=${max}` : ''}`);
   return [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]).sort();
+}
+
+/** the volume each radar was on, and when that was last known to be its newest */
+const latest = new Map<string, { volume: number; seen: number }>();
+/** longer than any volume scan takes */
+const OVERDUE = 12 * 60_000;
+
+/** The radar's newest volume. The full list is 28 KB, so usually this only asks whether the next one has started. */
+async function currentVolume(site: string): Promise<number | null> {
+  const known = latest.get(site);
+  if (known && Date.now() - known.seen < OVERDUE) {
+    let volume = known.volume;
+    // a few at most, after a short time away
+    for (let i = 0; i < 4; i++) {
+      const next = volume === 999 ? 1 : volume + 1;
+      if (!(await chunkKeys(site, next, 1)).length) break;
+      volume = next;
+    }
+    if (volume !== known.volume) latest.set(site, { volume, seen: Date.now() });
+    return volume;
+  }
+  const volume = newestVolume(await volumes(site));
+  if (volume != null) latest.set(site, { volume, seen: Date.now() });
+  return volume;
 }
 
 function lowestTilt(radials: Radial[], moment: Moment) {
@@ -89,7 +116,11 @@ export interface LiveResult {
 }
 
 export async function liveSweep(site: string, moment: Moment, bunzip2: (d: Uint8Array) => Uint8Array): Promise<LiveResult | null> {
-  const volume = newestVolume(await volumes(site));
+  // one radar at a time: a volume's lowest tilt is several MB
+  for (const other of [...sessions.keys()]) if (other !== site) sessions.delete(other);
+  for (const other of [...lastGood.keys()]) if (!other.startsWith(`${site}:`)) lastGood.delete(other);
+
+  const volume = await currentVolume(site);
   if (volume == null) return lastGood.get(`${site}:${moment}`) ?? null;
 
   let session = sessions.get(site);

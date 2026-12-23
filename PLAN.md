@@ -538,7 +538,12 @@ Five things from an audit of the radar that could mislead in severe weather:
 - [x] The live sweep is downloaded once even when two products ask for it together, and its pieces are used in order. Before, the picture could be missing a third of the circle until the next scan.
 - [x] An open popup follows the map: another frame, product or tilt updates the reading, or says there's no echo there. Storms, signatures and warnings that are gone drop out of it (`map/picks.ts`).
 - [x] A scan that fails to load is tried again every minute, as the message says (`lib/retry.ts`).
-- Still open from the audit: smaller file listings, faster decoding, dropping old scans from memory, keeping your place when switching products, a nearby radar when one is down, more about each storm, and hairline gaps in the live sweep.
+
+### Phase 19: Less data and memory for the radar (2026-12-23) (done)
+- [x] The lists of radar files, asked for every minute or so, came to 15 to 25 MB an hour, more than the radar itself. Now about 0.5 MB (measured at KMOB, KEOX and KTLX). `listScans` asks only for files since the oldest one in the loop, and reads a whole day only when a radar has been quiet. The live feed asks whether the next volume has started instead of listing all of them, and lists them all only when the next one is 12 minutes overdue.
+- [x] Scans that leave the loop are let go, and at most 16 (two loops) are kept. Replaying an hour of the Apr 2, 2025 Paducah outbreak: 109 MB held instead of 233, and 121 instead of 329 after looking at three products. The live sweep is kept for one radar at a time.
+- [x] The Radar screen starts with the nearest radar instead of Oklahoma City's while the weather service looks up the place's own. They were the same for 49 of 50 cities. The other was New Orleans, whose old radar (KLIX) was still in the list; Hammond (KHDC) replaced it, so KLIX is gone.
+- Still open from the audit: faster decoding, keeping your place when switching products, a nearby radar when one is down, more about each storm, and hairline gaps in the live sweep.
 
 ### Order
 8 → 9 → 10 → 11, since each builds on the one before. Phase 12 doesn't depend on any of them.

@@ -27,25 +27,54 @@ function day(d: Date) {
   return `${d.getUTCFullYear()}_${String(d.getUTCMonth() + 1).padStart(2, '0')}_${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
-/** Most recent files for a site and product code (N0B, N1G, NST, …), oldest first. */
+async function listKeys(query: string) {
+  let response: Response;
+  try {
+    response = await fetch(`${S3}/?list-type=2&${query}`, { cache: 'no-store' });
+  } catch {
+    throw new Error('Could not reach the radar archive');
+  }
+  if (!response.ok) throw new Error(`Radar archive returned ${response.status}`);
+  const xml = await response.text();
+  return [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
+}
+
+const HOUR = 3_600_000;
+/** the files last listed, by product; the next poll only asks for what came after the oldest of them */
+const listed = new Map<string, string[]>();
+
+/**
+ * Most recent files for a site and product code (N0B, N1G, NST, …), oldest first.
+ * A day's list runs to 220 KB on a busy radar and the screen asks every minute, so this
+ * asks for a whole day only when a radar has been quiet. Names sort by time.
+ */
 export async function listScans(site: string, product: string, count: number): Promise<ScanRef[]> {
   const id = site.length === 4 ? site.slice(1) : site; // the bucket uses 3-letter ids: KTLX → TLX
-  const keys: string[] = [];
-  const now = new Date();
-  for (const d of [now, new Date(now.getTime() - 86_400_000)]) {
-    let response: Response;
-    try {
-      response = await fetch(`${S3}/?prefix=${id}_${product}_${day(d)}`, { cache: 'no-store' });
-    } catch {
-      throw new Error('Could not reach the radar archive');
+  const name = `${id}_${product}_`;
+  const slot = `${name}${count}`;
+  const now = Date.now();
+  const at = (ms: number) => `${name}${day(new Date(ms))}_${new Date(ms).toISOString().slice(11, 19).replaceAll(':', '_')}`;
+  const since = (key: string) => listKeys(`prefix=${name}&start-after=${key}`);
+  const oldest = listed.get(slot)?.[0];
+  // starting from the oldest file, not the newest, picks up any that arrive out of order
+  const sinceOldest = async () => [oldest!, ...(await since(oldest!))];
+
+  const recent = at(now - 2 * HOUR);
+  let keys: string[];
+  if (oldest && oldest > recent) keys = await sinceOldest();
+  else {
+    keys = await since(recent);
+    if (keys.length < count) {
+      if (oldest && oldest > at(now - 24 * HOUR)) keys = await sinceOldest();
+      else {
+        keys = await listKeys(`prefix=${name}${day(new Date(now))}`);
+        if (keys.length < count) keys.unshift(...(await listKeys(`prefix=${name}${day(new Date(now - 24 * HOUR))}`)));
+      }
     }
-    if (!response.ok) throw new Error(`Radar archive returned ${response.status}`);
-    const xml = await response.text();
-    const found = [...xml.matchAll(/<Key>([^<]+)<\/Key>/g)].map((m) => m[1]);
-    keys.unshift(...found);
-    if (keys.length >= count) break;
   }
-  return keys.slice(-count).map((key) => {
+  keys = keys.slice(-count);
+  listed.set(slot, keys);
+  return keys.map((key) => {
     const [, , y, mo, dd, h, mi, s] = key.split('_').map(Number);
     return { key, url: `${S3}/${key}`, time: new Date(Date.UTC(y, mo - 1, dd, h, mi, s)) };
   });
@@ -132,8 +161,27 @@ type WorkerReply =
 let worker: Worker | null = null;
 let nextId = 1;
 const pending = new Map<number, { resolve: (r: WorkerReply) => void; reject: (e: Error) => void }>();
+/** decoded scans, least recently used first */
 const cache = new Map<string, Promise<Scan>>();
-const CACHE_SIZE = 24;
+// enough for two loops, so switching products and back is quick. A scan takes up to 10 MB in a big storm.
+const CACHE_SIZE = 16;
+
+function cached(key: string, load: () => Promise<Scan>): Promise<Scan> {
+  const promise = cache.get(key) ?? load();
+  cache.delete(key);
+  cache.set(key, promise);
+  promise.catch(() => cache.get(key) === promise && cache.delete(key));
+  while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return promise;
+}
+
+/** Let go of a product's scans from before its loop (oldest first), storm relative ones included. */
+export function dropOlder(loop: ScanRef[]) {
+  if (!loop.length) return;
+  const oldest = loop[0].key;
+  const product = oldest.split('_', 2).join('_') + '_';
+  for (const key of [...cache.keys()]) if (key.startsWith(product) && key < oldest) cache.delete(key);
+}
 
 function getWorker() {
   if (!worker) {
@@ -159,31 +207,21 @@ function ask(request: DistributiveOmit<WorkerRequest, 'id'>): Promise<WorkerRepl
 type DistributiveOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
 
 export function loadScan(ref: ScanRef): Promise<Scan> {
-  const hit = cache.get(ref.key);
-  if (hit) return hit;
-  const promise = ask({ kind: 'scan', url: ref.url }).then((r) => {
+  return cached(ref.key, async () => {
+    const r = await ask({ kind: 'scan', url: ref.url });
     if (!('l3' in r)) throw new Error('Radar file could not be decoded');
     return { key: ref.key, l3: r.l3, mesh: r.mesh };
   });
-  promise.catch(() => cache.delete(ref.key));
-  cache.set(ref.key, promise);
-  while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
-  return promise;
 }
 
 /** A velocity scan with the storms' motion taken out. */
 export function loadRelative(scan: Scan, motion: MeanMotion): Promise<Scan> {
   const key = relativeKey(scan, motion);
-  const hit = cache.get(key);
-  if (hit) return hit;
-  const promise = ask({ kind: 'relative', key, l3: scan.l3, motion }).then((r) => {
+  return cached(key, async () => {
+    const r = await ask({ kind: 'relative', key, l3: scan.l3, motion });
     if (!('l3' in r)) throw new Error('Storm relative velocity could not be computed');
     return { key, l3: r.l3, mesh: r.mesh };
   });
-  promise.catch(() => cache.delete(key));
-  cache.set(key, promise);
-  while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
-  return promise;
 }
 
 export function relativeKey(scan: Scan, motion: MeanMotion) {
@@ -196,7 +234,8 @@ export function relativeKey(scan: Scan, motion: MeanMotion) {
 // wrap around and read as blowing the other way. Level 3 velocity has been corrected for that,
 // and comes only a minute or so later.
 const LIVE_MOMENT: Partial<Record<ProductLetter, Moment>> = { B: 'REF', C: 'RHO', X: 'ZDR' };
-const lastLive = new Map<string, Scan>();
+/** the live sweep on screen, so the worker only sends one that's new */
+let lastLive: { slot: string; scan: Scan } | null = null;
 
 export function hasLive(letter: ProductLetter) {
   return letter in LIVE_MOMENT;
@@ -207,12 +246,13 @@ export async function loadLive(site: string, letter: ProductLetter): Promise<Sca
   const moment = LIVE_MOMENT[letter];
   if (!moment) return null;
   const slot = `${site}:${moment}`;
-  const reply = await ask({ kind: 'live', site, moment });
+  const have = lastLive?.slot === slot ? lastLive.scan : null;
+  const reply = await ask({ kind: 'live', site, moment, have: have?.key });
   if ('empty' in reply) return null;
-  if ('same' in reply) return lastLive.get(slot) ?? null;
+  if ('same' in reply) return have;
   if (!('l3' in reply)) return null;
   const scan = { key: reply.key, l3: reply.l3, mesh: reply.mesh };
-  lastLive.set(slot, scan);
+  lastLive = { slot, scan };
   return scan;
 }
 
