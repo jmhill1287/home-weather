@@ -15,6 +15,8 @@ interface Session {
   fetched: Set<string>;
   radials: Radial[];
   lowestDone: boolean;
+  /** the download under way; a second request waits for it instead of starting its own */
+  filling?: Promise<void>;
 }
 
 const sessions = new Map<string, Session>();
@@ -57,10 +59,18 @@ function lowestTilt(radials: Radial[], moment: Moment) {
   return pick ? { index: splitTilts(radials).findIndex((t) => t.radials[0] === pick.radials[0]), radials: pick.radials } : null;
 }
 
-async function fill(site: string, session: Session, bunzip2: (d: Uint8Array) => Uint8Array) {
+/** Download what's new. Two at once would mix up the radials' order and leave part of the circle out. */
+function fill(site: string, session: Session, bunzip2: (d: Uint8Array) => Uint8Array) {
+  session.filling ??= download(site, session, bunzip2).finally(() => (session.filling = undefined));
+  return session.filling;
+}
+
+async function download(site: string, session: Session, bunzip2: (d: Uint8Array) => Uint8Array) {
   if (session.lowestDone) return;
   for (const key of await chunkKeys(site, session.volume)) {
     if (session.fetched.has(key)) continue;
+    // chunks are numbered in order ("…-003-I"); if the next one isn't there yet, wait for it
+    if (Number(key.split('-')[2]) !== session.fetched.size + 1) break;
     const response = await fetch(`${CHUNKS}/${key}`);
     if (!response.ok) break;
     session.radials.push(...readRadials(new Uint8Array(await response.arrayBuffer()), bunzip2));

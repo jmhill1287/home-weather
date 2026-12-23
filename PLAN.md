@@ -248,7 +248,7 @@ Part 1, from Level 3 (done):
 - [x] Dual-pol: correlation coefficient (161), differential reflectivity (159), specific differential phase (163), with their own color scales; CC calls out low values as possible debris
 - [x] Tilt picker for the four lowest tilts the archive carries (N0–N3). Tilts are labeled by number and the real angle is shown, because it varies by scan pattern (one radar's second Level 3 tilt was 1.3°, not 0.9°).
 - [x] Storm tracks (58): each cell's ID, past track and 15-minute forecast points. Tapping a cell gives its motion and, if its forecast track passes within 10 miles of home, roughly when (labeled as an estimate).
-- [x] Tornado vortex signatures (61) as red triangles and mesocyclones (141) as yellow circles, matched to the scan on screen
+- [x] Tornado vortex signatures as red triangles and mesocyclones (141) as yellow circles, matched to the scan on screen. The signatures came from product 61 until Phase 18.
 - [x] Checked against the Apr 19, 2023 Oklahoma outbreak files: storm E3's track passes 1.5 km from Shawnee 10 minutes after the 8:55 PM scan, matching when the Shawnee tornado hit
 
 Part 2, Level 2 and real time:
@@ -530,6 +530,15 @@ Notes from building it:
 - [x] Velocity no longer uses the live Level 2 sweep. Raw Level 2 winds past the radar's limit wrap around and read as blowing the other way: 21% of gates in the Mar 31, 2023 Little Rock tornado scan, the tornado's own winds among them. Level 3 velocity is already corrected, and came 1 to 2 minutes after the scan started on the radars checked. The live feed now stops once the lowest reflectivity sweep is in.
 - [x] Checked against NWS's own product for that Little Rock scan (37,053 gates): the same color on 97.7%, within one color step on all.
 - Limit: one average motion for the whole picture, so a storm moving differently from the rest is slightly off. Using a tapped storm's own motion could come later.
+
+### Phase 18: Radar fixes (2026-12-23) (done)
+Five things from an audit of the radar that could mislead in severe weather:
+- [x] Tornado vortex signatures show again. The archive stopped carrying their product (NTV, 61) in May 2022, so the triangles never appeared. They now come from the table of storms that comes with composite reflectivity (NCR, 37), about 50 KB per volume scan. Checked against 229 early-2022 scans that have both: all 279 signatures matched, none extra. The table gives the middle of the storm, not the rotation (typically about 5 miles apart, 12 at most), and one row per storm even if it has several signatures.
+- [x] When a phone takes back the map's graphics memory, the map starts over from the plain basemap and every layer adds itself back. Before, the radar alone stayed missing, which looked like clear skies.
+- [x] The live sweep is downloaded once even when two products ask for it together, and its pieces are used in order. Before, the picture could be missing a third of the circle until the next scan.
+- [x] An open popup follows the map: another frame, product or tilt updates the reading, or says there's no echo there. Storms, signatures and warnings that are gone drop out of it (`map/picks.ts`).
+- [x] A scan that fails to load is tried again every minute, as the message says (`lib/retry.ts`).
+- Still open from the audit: smaller file listings, faster decoding, dropping old scans from memory, keeping your place when switching products, a nearby radar when one is down, more about each storm, and hairline gaps in the live sweep.
 
 ### Order
 8 → 9 → 10 → 11, since each builds on the one before. Phase 12 doesn't depend on any of them.

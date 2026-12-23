@@ -8,7 +8,8 @@ import type {
   MapGeoJSONFeature,
   SymbolLayerSpecification,
 } from 'maplibre-gl';
-import { useWxMap, type PickItem } from './WxMap';
+import { hasFeature, type PickItem } from './picks';
+import { useWxMap } from './WxMap';
 
 export type FeatureCollection = { type: 'FeatureCollection'; features: any[] };
 
@@ -36,6 +37,8 @@ export function GeoLayer({ id, data, fill, fillFilter, line, lineFilter, circle,
   // taps read the latest describe function, so popups never show stale data
   const describeRef = useRef(describe);
   describeRef.current = describe;
+  const shownRef = useRef<FeatureCollection | null>(null);
+  shownRef.current = visible ? (data ?? null) : null;
 
   useEffect(() => {
     if (!ctx) return;
@@ -62,6 +65,7 @@ export function GeoLayer({ id, data, fill, fillFilter, line, lineFilter, circle,
     const unregister = ctx.register(id, {
       layerIds: ids,
       describe: describe ? (f) => describeRef.current?.(f) ?? null : undefined,
+      has: (f) => hasFeature(shownRef.current?.features ?? [], f),
     });
     return () => {
       unregister();
@@ -76,6 +80,7 @@ export function GeoLayer({ id, data, fill, fillFilter, line, lineFilter, circle,
   useEffect(() => {
     if (!ctx) return;
     (ctx.map.getSource(id) as GeoJSONSource | undefined)?.setData((data ?? EMPTY) as any);
+    ctx.refreshPopup();
   }, [ctx, id, data]);
 
   useEffect(() => {
@@ -84,6 +89,7 @@ export function GeoLayer({ id, data, fill, fillFilter, line, lineFilter, circle,
       const layer = `${id}-${suffix}`;
       if (ctx.map.getLayer(layer)) ctx.map.setLayoutProperty(layer, 'visibility', visible ? 'visible' : 'none');
     }
+    ctx.refreshPopup();
   }, [ctx, id, visible]);
 
   return null;

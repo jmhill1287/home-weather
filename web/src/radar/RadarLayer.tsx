@@ -3,7 +3,9 @@
 // 256-entry color texture per scan. Sits under the basemap's place names.
 import { useEffect, useRef } from 'react';
 import type { CustomLayerInterface, Map as MlMap } from 'maplibre-gl';
-import { useWxMap, type PickItem } from '../map/WxMap';
+import { distanceKm } from '../lib/geo';
+import type { PickItem } from '../map/picks';
+import { useWxMap } from '../map/WxMap';
 import { levelColors, type Palette } from './colormaps';
 import { valueAt } from './level3';
 import type { Scan } from './source';
@@ -153,26 +155,38 @@ interface Props {
   palette: Palette;
   visible: boolean;
   describe: (value: number | null, rangeFolded: boolean) => PickItem | null;
+  /** for a popup already open on a reading, when the scan on screen has none there */
+  describeNone: (why: 'loading' | 'range' | 'echo') => PickItem;
 }
 
-export function RadarLayer({ scan, loopKeys, palette, visible, describe }: Props) {
+export function RadarLayer({ scan, loopKeys, palette, visible, describe, describeNone }: Props) {
   const ctx = useWxMap();
   const layer = useRef<RadarGl | null>(null);
   const describeRef = useRef(describe);
   describeRef.current = describe;
+  const describeNoneRef = useRef(describeNone);
+  describeNoneRef.current = describeNone;
 
   useEffect(() => {
     if (!ctx) return;
     const gl = new RadarGl();
     layer.current = gl;
     ctx.map.addLayer(gl, ctx.labelLayer);
+    const hidden = () => !ctx.map.getLayer('radar') || ctx.map.getLayoutProperty('radar', 'visibility') === 'none';
     const unregister = ctx.register('radar', {
       layerIds: ['radar'],
       pickAt: (lng, lat) => {
         const s = gl.scan;
-        if (!s || !ctx.map.getLayer('radar') || ctx.map.getLayoutProperty('radar', 'visibility') === 'none') return null;
+        if (!s || hidden()) return null;
         const v = valueAt(s.l3, lng, lat);
         return v ? describeRef.current(v.value, v.rangeFolded) : null;
+      },
+      noneAt: (lng, lat) => {
+        if (hidden()) return null;
+        const l3 = gl.scan?.l3;
+        if (!l3) return describeNoneRef.current('loading');
+        const reach = l3.firstGateKm + l3.nbins * l3.gateKm;
+        return describeNoneRef.current(distanceKm(l3.lat, l3.lon, lat, lng) > reach ? 'range' : 'echo');
       },
     });
     return () => {
@@ -189,10 +203,12 @@ export function RadarLayer({ scan, loopKeys, palette, visible, describe }: Props
     gl.palette = palette;
     gl.keepOnly(new Set(loopKeys));
     gl.repaint();
+    ctx?.refreshPopup();
   }, [ctx, scan, palette, loopKeys]);
 
   useEffect(() => {
     if (ctx?.map.getLayer('radar')) ctx.map.setLayoutProperty('radar', 'visibility', visible ? 'visible' : 'none');
+    ctx?.refreshPopup();
   }, [ctx, visible]);
 
   return null;

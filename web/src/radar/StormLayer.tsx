@@ -1,5 +1,5 @@
 // Storm cells with their past and forecast tracks, tornado vortex signatures (red
-// triangles) and mesocyclones (yellow circles), drawn over the radar.
+// triangles, on the storm that has one) and mesocyclones (yellow circles), drawn over the radar.
 import { useMemo } from 'react';
 import { clockTime } from '../lib/format';
 import type { WindUnit } from '../lib/settings';
@@ -98,11 +98,11 @@ export function StormLayer({ tracks, tvs, meso, place, where, wind, timeZone, vi
         data={fc(layers.tvs)}
         visible={visible}
         symbol={{
-          layout: { 'icon-image': ['get', 'kind'], 'icon-allow-overlap': true, 'icon-size': 1 },
+          layout: { 'icon-image': ['get', 'kind'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': 1 },
         }}
         describe={(f) => ({
           title: f.properties.kind === 'etvs' ? 'Elevated tornado vortex signature' : 'Tornado vortex signature',
-          detail: `Strong rotation detected by the radar${f.properties.id ? ` in storm ${f.properties.id}` : ''}. Not a confirmed tornado.`,
+          detail: `Strong rotation, but not a confirmed tornado. It can be 5 to 10 miles from the triangle, which marks the middle of storm ${f.properties.id}.`,
           color: '#ff2020',
         })}
       />

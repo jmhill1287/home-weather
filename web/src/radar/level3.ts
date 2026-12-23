@@ -3,8 +3,8 @@
 //   velocity (154), the older digital 94 / 99, and dual-pol differential
 //   reflectivity (159), correlation coefficient (161) and specific differential
 //   phase (163).
-//   Storm products: storm tracks (58), tornado vortex signatures (61) and
-//   mesocyclone detections (141).
+//   Storm products: storm tracks (58), mesocyclone detections (141), and tornado vortex
+//   signatures, from the table of storms that comes with composite reflectivity (37).
 //   Storm relative velocity (56): only the storm motion in its header (see relative.ts).
 //
 // Layout (NWS ICD 2620001): optional WMO header lines, an 18-byte message header,
@@ -180,7 +180,7 @@ export function valueAt(l3: Level3, lon: number, lat: number): { value: number |
   return null;
 }
 
-// ── storm products: tracks (58), tornado vortex signatures (61), mesocyclones (141) ──
+// ── storm products: tracks (58), tornado vortex signatures (37), mesocyclones (141) ──
 
 /** Positions are km east (x) and north (y) of the radar. */
 export interface StormFeature {
@@ -196,7 +196,7 @@ export interface StormFeature {
 }
 
 export interface StormProduct {
-  product: 58 | 61 | 141;
+  product: 58 | 37 | 141;
   lat: number;
   lon: number;
   time: Date;
@@ -212,9 +212,13 @@ export function parseStormProduct(input: Uint8Array): StormProduct {
   const uhw = (n: number) => view.getUint16((n - 1) * 2);
   const word = (n: number) => view.getInt32((n - 1) * 2);
   const product = hw(16);
-  if (product !== 58 && product !== 61 && product !== 141) throw new Error(`Not a storm product: ${product}`);
+  if (product !== 58 && product !== 37 && product !== 141) throw new Error(`Not a storm product: ${product}`);
   const time = new Date((uhw(21) - 1) * 86_400_000 + view.getUint32((22 - 1) * 2) * 1000);
   const result: StormProduct = { product, lat: word(11) / 1000, lon: word(13) / 1000, time, features: [] };
+  if (product === 37) {
+    result.features = signatures(view, word(57) * 2);
+    return result;
+  }
 
   const symOffset = word(55) * 2;
   // no symbology block means nothing was detected
@@ -250,10 +254,6 @@ export function parseStormProduct(input: Uint8Array): StormProduct {
           if (product === 58) add({ kind: 'cell', id, x: pos(r)[0], y: pos(r)[1], radiusKm: null });
           else if (last && !last.id) last.id = id;
         }
-      } else if (code === 12 || code === 26) {
-        for (let r = body; r + 4 <= body + len; r += 4) {
-          add({ kind: code === 12 ? 'tvs' : 'etvs', id: null, x: pos(r)[0], y: pos(r)[1], radiusKm: null });
-        }
       } else if (code === 20) {
         for (let r = body; r + 8 <= body + len; r += 8) {
           const type = sym.getUint16(r + 4);
@@ -277,6 +277,50 @@ export function parseStormProduct(input: Uint8Array): StormProduct {
     p = end;
   }
   return result;
+}
+
+/**
+ * Storms with a tornado vortex signature, from the storm attribute table: rows like
+ * "    W7  284/ 40 TVS     7 …" (ID, azimuth and nautical miles, then TVS, ETVS or NONE).
+ * The archive stopped carrying the signatures' own product (61) in May 2022. This table
+ * flags the same storms, but gives the middle of the storm rather than the rotation itself.
+ */
+function signatures(view: DataView, offset: number): StormFeature[] {
+  // no table means no storms
+  if (!offset || offset >= view.byteLength) return [];
+  if (view.getInt16(offset) !== -1 || view.getInt16(offset + 2) !== 2) throw new Error('Unexpected storm table');
+  const features: StormFeature[] = [];
+  const pages = view.getInt16(offset + 8);
+  let p = offset + 10;
+  for (let page = 0; page < pages; page++) {
+    const end = p + 4 + view.getUint16(p + 2);
+    p += 4;
+    while (p + 4 <= end) {
+      const next = p + 4 + view.getUint16(p + 2);
+      // packet 8 is a line of text: color, position, then the characters
+      if (view.getUint16(p) === 8) {
+        let line = '';
+        for (let i = p + 10; i < next; i++) line += String.fromCharCode(view.getUint8(i));
+        const row = /^ *([A-Z]\d) +(\d+)\/ *(\d+) +(E?TVS)\b/.exec(line);
+        if (row) {
+          const az = (Number(row[2]) * Math.PI) / 180;
+          const km = Number(row[3]) * 1.852;
+          features.push({
+            kind: row[4] === 'TVS' ? 'tvs' : 'etvs',
+            id: row[1],
+            x: km * Math.sin(az),
+            y: km * Math.cos(az),
+            radiusKm: null,
+            past: [],
+            forecast: [],
+          });
+        }
+      }
+      p = next;
+    }
+    p = end;
+  }
+  return features;
 }
 
 // ── storm motion, from the header of the radar's storm relative velocity (56) ──

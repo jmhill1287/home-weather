@@ -10,11 +10,13 @@ import {
   setWorkerUrl,
   type LngLatLike,
   type MapGeoJSONFeature,
+  type StyleSpecification,
 } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { Home } from '../lib/settings';
 import { ensureHatchPatterns, ensureStormIcons } from './patterns';
+import { pickHere, pickItems, type Pickable, type PickItem, type Picks } from './picks';
 import './map.css';
 
 setWorkerUrl(workerUrl);
@@ -58,22 +60,15 @@ function tuneBasemap(map: MlMap) {
   }
 }
 
-export interface PickItem {
-  title: string;
-  detail?: string;
-  color?: string;
-}
-
-interface Registered {
+interface Registered extends Pickable<MapGeoJSONFeature> {
   layerIds: string[];
-  describe?: (feature: MapGeoJSONFeature) => PickItem | null;
-  /** for layers that aren't GeoJSON features (radar): describe the point itself */
-  pickAt?: (lng: number, lat: number) => PickItem | null;
 }
 
 interface MapContextValue {
   map: MlMap;
   register: (key: string, entry: Registered) => () => void;
+  /** bring an open popup in line with what the map shows now; layers call it when they change */
+  refreshPopup: () => void;
   /** first basemap label layer; data drawn under labels goes before it */
   labelLayer: string | undefined;
   /** first state/country border layer; filled areas go under the borders */
@@ -88,6 +83,20 @@ export function useWxMap() {
 
 function escapeHtml(s: string) {
   return s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+}
+
+function popupHtml(items: PickItem[]) {
+  return items
+    .slice(0, 6)
+    .map(
+      (i) =>
+        `<div class="wx-popup__item"><span class="wx-popup__swatch" style="background:${escapeHtml(
+          i.color ?? 'transparent',
+        )}"></span><div><div class="wx-popup__title">${escapeHtml(i.title)}</div>${
+          i.detail ? `<div class="wx-popup__detail">${escapeHtml(i.detail)}</div>` : ''
+        }</div></div>`,
+    )
+    .join('');
 }
 
 interface Props {
@@ -158,44 +167,38 @@ export function WxMap({
     if (place && place !== home) mark(place, 'place-marker', place.label);
 
     const popup = new Popup({ closeButton: true, maxWidth: '300px', className: 'wx-popup' });
+    let picks: Picks<MapGeoJSONFeature> | null = null;
+    let body: HTMLElement | null = null;
+    let shown = '';
     map.on('click', (e) => {
-      const items: PickItem[] = [];
-      // newest layers draw on top, so list them first
-      for (const entry of [...registry.current.values()].reverse()) {
-        if (entry.pickAt) {
-          const item = entry.pickAt(e.lngLat.lng, e.lngLat.lat);
-          if (item) items.push(item);
-          continue;
-        }
-        const layers = entry.layerIds.filter((id) => map.getLayer(id));
-        if (!layers.length || !entry.describe) continue;
-        const seen = new Set<string>();
-        for (const f of map.queryRenderedFeatures(e.point, { layers })) {
-          const item = entry.describe(f);
-          const key = item && `${item.title}|${item.detail}`;
-          if (item && !seen.has(key!)) {
-            seen.add(key!);
-            items.push(item);
-          }
-        }
-      }
+      picks = pickHere(registry.current, e.lngLat.lng, e.lngLat.lat, (key) => {
+        const layers = registry.current.get(key)!.layerIds.filter((id) => map.getLayer(id));
+        return layers.length ? map.queryRenderedFeatures(e.point, { layers }) : [];
+      });
+      const items = pickItems(registry.current, picks);
       if (!items.length) {
         popup.remove();
         return;
       }
-      const html = items
-        .slice(0, 6)
-        .map(
-          (i) =>
-            `<div class="wx-popup__item"><span class="wx-popup__swatch" style="background:${escapeHtml(
-              i.color ?? 'transparent',
-            )}"></span><div><div class="wx-popup__title">${escapeHtml(i.title)}</div>${
-              i.detail ? `<div class="wx-popup__detail">${escapeHtml(i.detail)}</div>` : ''
-            }</div></div>`,
-        )
-        .join('');
-      popup.setLngLat(e.lngLat).setHTML(html).addTo(map);
+      shown = popupHtml(items);
+      body = document.createElement('div');
+      body.innerHTML = shown;
+      popup.setLngLat(e.lngLat).setDOMContent(body).addTo(map);
     });
+    const refreshPopup = () => {
+      if (!popup.isOpen() || !picks || !body) return;
+      const items = pickItems(registry.current, picks);
+      if (!items.length) {
+        popup.remove();
+        return;
+      }
+      const html = popupHtml(items);
+      if (html === shown) return;
+      shown = html;
+      // only the text changes, so keyboard focus stays where it is
+      body.innerHTML = html;
+      popup.setLngLat([picks.lng, picks.lat]);
+    };
 
     // the basemap references a few POI icons it doesn't ship; give them an empty image
     map.on('styleimagemissing', (e) => {
@@ -203,8 +206,12 @@ export function WxMap({
     });
 
     // 'style.load' fires as soon as the style is parsed; 'load' would wait for every tile
-    map.once('style.load', () => {
-      tuneBasemap(map);
+    let basemap: StyleSpecification | null = null;
+    const start = () => {
+      if (!basemap) {
+        tuneBasemap(map);
+        basemap = map.getStyle();
+      }
       ensureHatchPatterns(map);
       ensureStormIcons(map);
       const layers = map.getStyle().layers;
@@ -218,7 +225,19 @@ export function WxMap({
           registry.current.set(key, entry);
           return () => registry.current.delete(key);
         },
+        refreshPopup,
       });
+    };
+    map.once('style.load', start);
+
+    // Phones take back graphics memory from apps in the background. MapLibre then restores its
+    // own layers but not the radar, which would look like clear skies, and restores the others
+    // as they were when it was lost. So start again from the plain basemap: every layer adds itself back.
+    map.on('webglcontextlost', () => basemap && setCtx(null));
+    map.on('webglcontextrestored', () => {
+      if (!basemap) return; // lost before the map first loaded: 'style.load' is still to come
+      map.once('style.load', start);
+      map.setStyle(basemap, { diff: false });
     });
 
     return () => {

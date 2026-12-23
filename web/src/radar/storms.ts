@@ -112,7 +112,8 @@ export function stormLayers(tracks: StormProduct | undefined, tvs: StormProduct 
         out.meso.features.push({
           type: 'Feature',
           geometry: circle(product, f.x, f.y, f.radiusKm),
-          properties: { diameterKm: f.radiusKm * 2 },
+          // the position tells one circle from another, since the radar gives them no names
+          properties: { diameterKm: f.radiusKm * 2, at: `${f.x},${f.y}` },
         });
       }
     }

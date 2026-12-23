@@ -5,6 +5,7 @@ import { usePoint, useWarnings, useWatches } from '../data/queries';
 import { age, clockTime, kmhToUnit, WIND_LABEL } from '../lib/format';
 import { distanceKm } from '../lib/geo';
 import { useNow } from '../lib/hooks';
+import { runWithRetry } from '../lib/retry';
 import { useHomeSevere } from '../lib/severe';
 import { updateSettings, usePlace, useSettings } from '../lib/settings';
 import { compassWord } from '../lib/stormMotion';
@@ -70,23 +71,16 @@ function useScans(refs: ScanRef[] | undefined) {
   const [error, setError] = useState<string | null>(null);
   const keys = refs?.map((r) => r.key).join('|') ?? '';
   useEffect(() => {
-    if (!refs?.length) return;
-    let cancelled = false;
     setError(null);
-    (async () => {
-      for (const ref of [...refs].reverse()) {
-        try {
-          const scan = await loadScan(ref);
-          if (cancelled) return;
-          setLoaded((prev) => (prev.has(ref.key) ? prev : new Map(prev).set(ref.key, scan)));
-        } catch (err) {
-          if (!cancelled) setError((err as Error).message);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    if (!refs?.length) return;
+    return runWithRetry(
+      [...refs].reverse(),
+      async (ref, stopped) => {
+        const scan = await loadScan(ref);
+        if (!stopped()) setLoaded((prev) => (prev.has(ref.key) ? prev : new Map(prev).set(ref.key, scan)));
+      },
+      setError,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys]);
   const scans = (refs ?? []).map((r) => loaded.get(r.key)).filter((s): s is Scan => !!s);
@@ -104,33 +98,27 @@ function useRelative(scans: Scan[], motions: TimedMotion[], enabled: boolean) {
       })
     : [];
   useEffect(() => {
-    let cancelled = false;
     setError(null);
-    (async () => {
-      for (const job of [...jobs].reverse()) {
-        try {
-          const relative = await loadRelative(job.scan, job.motion);
-          if (cancelled) return;
-          // keep only scans still in the loop; an older version stays up until its replacement is ready
-          setReady((prev) => {
-            const kept = [...prev].filter(([key]) => scans.some((s) => s.key === key));
-            return new Map(kept).set(job.scan.key, relative);
-          });
-        } catch (err) {
-          if (!cancelled) setError((err as Error).message);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    return runWithRetry(
+      [...jobs].reverse(),
+      async (job, stopped) => {
+        const relative = await loadRelative(job.scan, job.motion);
+        if (stopped()) return;
+        // keep only scans still in the loop; an older version stays up until its replacement is ready
+        setReady((prev) => {
+          const kept = [...prev].filter(([key]) => scans.some((s) => s.key === key));
+          return new Map(kept).set(job.scan.key, relative);
+        });
+      },
+      setError,
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobs.map((j) => j.key).join('|')]);
   return { ready, error };
 }
 
 /** The newest storm product issued no later than the scan being shown. */
-function useStormAt(site: string, code: 'NST' | 'NTV' | 'NMD', at: Date | undefined, enabled: boolean, fast: boolean) {
+function useStormAt(site: string, code: 'NST' | 'NCR' | 'NMD', at: Date | undefined, enabled: boolean, fast: boolean) {
   const list = useQuery({
     queryKey: ['storm-list', site, code],
     queryFn: () => listScans(site, code, 12),
@@ -363,7 +351,7 @@ export default function RadarScreen() {
 
   // storm tracks, TVS and mesocyclones matched to the scan on screen
   const tracks = useStormAt(site, 'NST', pastTime, siteMode, fast);
-  const tvs = useStormAt(site, 'NTV', pastTime, siteMode, fast);
+  const tvs = useStormAt(site, 'NCR', pastTime, siteMode, fast);
   const meso = useStormAt(site, 'NMD', pastTime, siteMode, fast);
 
   const elevation = scan ? `${scan.l3.elevation.toFixed(1)}°` : '';
@@ -388,6 +376,13 @@ export default function RadarScreen() {
       default:
         return { title: `${Math.round(value)} dBZ`, detail, color };
     }
+  };
+
+  // what an open popup says once the frame on screen has no reading at its spot
+  const describeNone = (why: 'loading' | 'range' | 'echo') => {
+    if (why === 'loading') return { title: 'No reading', detail: name };
+    const detail = `${name} at ${elevation}`;
+    return why === 'range' ? { title: 'Out of the radar’s range', detail } : { title: 'No echo', detail };
   };
 
   // keep the map's attribution just above the floating panel
@@ -459,6 +454,7 @@ export default function RadarScreen() {
           palette={palette}
           visible={siteMode && !inFuture}
           describe={describe}
+          describeNone={describeNone}
         />
         <ForecastLayer
           run={run.data}
