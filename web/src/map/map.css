@@ -38,6 +38,10 @@
   filter: invert(1);
 }
 
+/* over the map's credits, which would hide its last line */
+.wx-popup {
+  z-index: 3;
+}
 .wx-popup .maplibregl-popup-content {
   padding: 12px 34px 12px 12px;
   border-radius: 10px;
@@ -90,4 +94,6 @@
 }
 .wx-popup__detail {
   color: var(--haze);
+  /* a line for each fact */
+  white-space: pre-line;
 }

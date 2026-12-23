@@ -3,8 +3,9 @@
 //   velocity (154), the older digital 94 / 99, and dual-pol differential
 //   reflectivity (159), correlation coefficient (161) and specific differential
 //   phase (163).
-//   Storm products: storm tracks (58), mesocyclone detections (141), and tornado vortex
-//   signatures, from the table of storms that comes with composite reflectivity (37).
+//   Storm products: storm tracks (58), mesocyclone detections (141), and the table of
+//   storms that comes with composite reflectivity (37), for tornado vortex signatures and
+//   each storm's hail, height and rotation.
 //   Storm relative velocity (56): only the storm motion in its header (see relative.ts).
 //
 // Layout (NWS ICD 2620001): optional WMO header lines, an 18-byte message header,
@@ -180,7 +181,7 @@ export function valueAt(l3: Level3, lon: number, lat: number): { value: number |
   return null;
 }
 
-// ── storm products: tracks (58), tornado vortex signatures (37), mesocyclones (141) ──
+// ── storm products: tracks (58), the table of storms (37), mesocyclones (141) ──
 
 /** Positions are km east (x) and north (y) of the radar. */
 export interface StormFeature {
@@ -193,6 +194,22 @@ export interface StormFeature {
   past: [number, number][];
   /** forecast positions every 15 minutes */
   forecast: [number, number][];
+  /** mesocyclones: strength rank, 1 (weak) to 25, and the fastest rotation */
+  rank?: number;
+  spinKmh?: number;
+}
+
+/** What the table of storms says about one of them. */
+export interface StormDetails {
+  /** the largest hail expected, in inches (0 for none), or null past the 124 nautical miles the radar can judge it */
+  hailIn: number | null;
+  /** the radar only says the hail is smaller than hailIn */
+  hailUnder: boolean;
+  topFt: number;
+  /** the storm goes higher than the radar's top tilt could see */
+  topOver: boolean;
+  /** rotation strength rank, 1 (weak) to 25, or null for none */
+  rank: number | null;
 }
 
 export interface StormProduct {
@@ -201,6 +218,8 @@ export interface StormProduct {
   lon: number;
   time: Date;
   features: StormFeature[];
+  /** by storm ID; only the table of storms (37) has these */
+  details?: Map<string, StormDetails>;
 }
 
 const QUARTER_KM = 0.25;
@@ -216,8 +235,7 @@ export function parseStormProduct(input: Uint8Array): StormProduct {
   const time = new Date((uhw(21) - 1) * 86_400_000 + view.getUint32((22 - 1) * 2) * 1000);
   const result: StormProduct = { product, lat: word(11) / 1000, lon: word(13) / 1000, time, features: [] };
   if (product === 37) {
-    result.features = signatures(view, word(57) * 2);
-    return result;
+    return { ...result, ...stormTable(textPages(view, word(57) * 2)) };
   }
 
   const symOffset = word(55) * 2;
@@ -261,6 +279,9 @@ export function parseStormProduct(input: Uint8Array): StormProduct {
           const kind = type === 5 || type === 7 ? 'tvs' : type === 6 || type === 8 ? 'etvs' : 'meso';
           add({ kind, id: null, x: pos(r)[0], y: pos(r)[1], radiusKm: kind === 'meso' ? attr * QUARTER_KM : null });
         }
+      } else if (code === 8 && product === 141 && current) {
+        // the number that names the circle just drawn: color, position, then the characters
+        (current as StormFeature).id ??= text(sym, body + 6, body + len).trim();
       } else if ((code === 23 || code === 24) && current) {
         // past (23) or forecast (24) track: positions are the special-symbol sub-packets
         const target: [number, number][] = code === 23 ? (current as StormFeature).past : (current as StormFeature).forecast;
@@ -276,51 +297,107 @@ export function parseStormProduct(input: Uint8Array): StormProduct {
     }
     p = end;
   }
+  if (product === 141) {
+    const strengths = rotationTable(textPages(view, word(57) * 2));
+    for (const f of features) Object.assign(f, f.id ? strengths.get(f.id) : undefined);
+  }
   return result;
 }
 
-/**
- * Storms with a tornado vortex signature, from the storm attribute table: rows like
- * "    W7  284/ 40 TVS     7 …" (ID, azimuth and nautical miles, then TVS, ETVS or NONE).
- * The archive stopped carrying the signatures' own product (61) in May 2022. This table
- * flags the same storms, but gives the middle of the storm rather than the rotation itself.
- */
-function signatures(view: DataView, offset: number): StormFeature[] {
+function text(view: DataView, from: number, to: number) {
+  let s = '';
+  for (let i = from; i < to; i++) s += String.fromCharCode(view.getUint8(i));
+  return s;
+}
+
+/** The lines of the table that comes with a storm product, page by page. */
+function textPages(view: DataView, offset: number): string[][] {
   // no table means no storms
   if (!offset || offset >= view.byteLength) return [];
   if (view.getInt16(offset) !== -1 || view.getInt16(offset + 2) !== 2) throw new Error('Unexpected storm table');
-  const features: StormFeature[] = [];
-  const pages = view.getInt16(offset + 8);
+  const pages: string[][] = [];
   let p = offset + 10;
-  for (let page = 0; page < pages; page++) {
+  for (let page = 0; page < view.getInt16(offset + 8); page++) {
+    const lines: string[] = [];
     const end = p + 4 + view.getUint16(p + 2);
     p += 4;
     while (p + 4 <= end) {
       const next = p + 4 + view.getUint16(p + 2);
       // packet 8 is a line of text: color, position, then the characters
-      if (view.getUint16(p) === 8) {
-        let line = '';
-        for (let i = p + 10; i < next; i++) line += String.fromCharCode(view.getUint8(i));
-        const row = /^ *([A-Z]\d) +(\d+)\/ *(\d+) +(E?TVS)\b/.exec(line);
-        if (row) {
-          const az = (Number(row[2]) * Math.PI) / 180;
-          const km = Number(row[3]) * 1.852;
-          features.push({
-            kind: row[4] === 'TVS' ? 'tvs' : 'etvs',
-            id: row[1],
-            x: km * Math.sin(az),
-            y: km * Math.cos(az),
-            radiusKm: null,
-            past: [],
-            forecast: [],
-          });
-        }
-      }
+      if (view.getUint16(p) === 8) lines.push(text(view, p + 10, next));
       p = next;
     }
+    pages.push(lines);
     p = end;
   }
-  return features;
+  return pages;
+}
+
+/**
+ * Storms with a tornado vortex signature, and every storm's details, from rows like
+ * "    W7  284/ 40 TVS     7   50/ 70/ 1.00    15  61 22.4  22.4  230/ 33": ID, azimuth and
+ * nautical miles, signature, rotation rank, chance of severe hail and of any hail and its size,
+ * water, strongest echo and its height, top (thousands of feet), motion.
+ * The archive stopped carrying the signatures' own product (61) in May 2022. This table
+ * flags the same storms, but gives the middle of the storm rather than the rotation itself.
+ */
+function stormTable(pages: string[][]): Pick<StormProduct, 'features' | 'details'> {
+  const features: StormFeature[] = [];
+  const details = new Map<string, StormDetails>();
+  for (const line of pages.flat()) {
+    const row = /^ *([A-Z]\d) +(\d+)\/ *(\d+) +(NONE|E?TVS)\b(.*)/.exec(line);
+    if (!row) continue;
+    const [, id, az, nmi, signature, rest] = row;
+    if (signature !== 'NONE') {
+      const θ = (Number(az) * Math.PI) / 180;
+      const km = Number(nmi) * 1.852;
+      const kind = signature === 'TVS' ? 'tvs' : 'etvs';
+      features.push({ kind, id, x: km * Math.sin(θ), y: km * Math.cos(θ), radiusKm: null, past: [], forecast: [] });
+    }
+    // read apart from the signature, so a surprise in these columns can't hide one
+    const more = /^ +(NONE|\d+) +(?:UNKNOWN|\d+\/ *\d+\/ *(<?) *(\d*\.\d+)) +\d+ +\d+ +[<>]? *\d+\.\d +([<>]?) *(\d+\.\d)\b/.exec(rest);
+    if (!more) continue;
+    details.set(id, {
+      rank: more[1] === 'NONE' ? null : Number(more[1]),
+      hailUnder: more[2] === '<',
+      hailIn: more[3] ? Number(more[3]) : null,
+      topOver: more[4] === '>',
+      topFt: Math.round(Number(more[5]) * 1000),
+    });
+  }
+  return { features, details };
+}
+
+/**
+ * Each mesocyclone's strength, by its number. The table runs across the page, in cells of 10
+ * characters after a 10-character label:
+ *   " CIR STMID 526    W6 921    K2", " SR   LLRV  10L   63   8    44", " HGT  MXRV   4    63  14    44"
+ */
+function rotationTable(pages: string[][]) {
+  const found = new Map<string, { rank?: number; spinKmh?: number }>();
+  for (const lines of pages) {
+    let here: { rank?: number; spinKmh?: number }[] = [];
+    for (const line of lines) {
+      const label = line.slice(0, 10).trim();
+      const cells = line.slice(10).match(/.{1,10}/g) ?? [];
+      if (label === 'CIR STMID') {
+        here = cells.map((cell) => {
+          const strength = {};
+          const id = cell.slice(0, 5).trim();
+          if (id) found.set(id, strength);
+          return strength;
+        });
+      } else if (label === 'SR   LLRV') {
+        cells.forEach((cell, i) => here[i] && Number.parseInt(cell) && (here[i].rank = Number.parseInt(cell)));
+      } else if (label === 'HGT  MXRV') {
+        cells.forEach((cell, i) => {
+          const knots = Number(/(\d+) *$/.exec(cell)?.[1]);
+          if (here[i] && knots) here[i].spinKmh = knots * 1.852;
+        });
+      }
+    }
+  }
+  return found;
 }
 
 // ── storm motion, from the header of the radar's storm relative velocity (56) ──

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { distanceKm, distanceToKm } from './geo';
+import { beamHeightKm, distanceKm, distanceToKm } from './geo';
 
 describe('distance to an area', () => {
   // a watch-shaped box, 4° of longitude wide and 1° tall, centered on 36° N
@@ -33,5 +33,14 @@ describe('distance to an area', () => {
   });
   it('is Infinity with nothing to measure to', () => {
     expect(distanceToKm(null, -86, 36)).toBe(Infinity);
+  });
+});
+
+describe('radar beam height', () => {
+  it('climbs with distance, faster than the tilt alone', () => {
+    // the standard figures for the lowest tilt: about 4,800 ft at 100 km and 16,800 ft at 230 km
+    expect(beamHeightKm(0, 0.5)).toBeCloseTo(0, 6);
+    expect(beamHeightKm(100, 0.5) * 3280.84).toBeCloseTo(4790, -2);
+    expect(beamHeightKm(230, 0.5) * 3280.84).toBeCloseTo(16780, -2);
   });
 });

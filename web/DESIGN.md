@@ -96,7 +96,7 @@ Sun over home: a white house with the sun coming up behind the roof, on sky blue
 - The basemap is OpenFreeMap's dark style recolored to the tokens: land Dusk, water and roads a shade darker, borders and place names in Haze. It carries no hue, so every color on a map is hazard data.
 - SPC outlook areas sit under state borders and city names; warnings, watches, discussions and reports draw on top.
 - Watches use NWS watch colors, discussions SPC's blue (lightened for the dark map), storm reports SPC's red / blue / green.
-- Tapping the map lists everything under the finger, top layer first.
+- Tapping the map lists everything under the finger, top layer first. If the list doesn't fit where it opens, the map moves just enough that it does. With a popup open, another tap moves it to the new spot, or closes it if nothing is there.
 - The Outlook screen's watches, discussions and storm reports are only those within 100 miles of the place (measured to the nearest edge); the outlook areas themselves stay national. The Alerts screen lists alerts for the place and warnings within 100 miles, nothing farther.
 
 ## Radar (`src/radar/`, `screens/RadarScreen.tsx`)
@@ -111,6 +111,11 @@ Sun over home: a white house with the sun coming up behind the roof, on sky blue
   - Only the frame on screen, the one before it and the next two (four while playing, plus the first two for when the loop starts over) are on the map; playback waits up to 4 seconds for the next frame's tiles.
 - Velocity is shown in the person's wind unit and described in words ("12 mph away from the radar").
 - **Storm relative** is a switch inside Velocity, on the tilts' row so the panel stays short enough on a phone to leave home in view. It uses velocity's colors. The storm motion it takes out is always written above the color scale, and a tapped reading ends "relative to the storms". When the radar isn't tracking storms, the switch dims and a line says why.
+
+- The loop stays on the moment being looked at when the product or tilt changes. Only picking another radar goes back to the newest scan.
+- When the radar stops sending, an amber line above the products says how old its last scan is, with one button to switch to the nearest radar that works. The app never switches by itself.
+- A tapped storm gives a short line each for where it's headed, rotation, hail and height, and leaves out rotation and hail when there are none. Rotation is the radar's own rank, "9 of 25", since NWS has no words for the steps in between; under 5 it's "weak rotation". Mesocyclone circles get thicker with rank and stay yellow.
+- A radar reading always gives the beam's height, because "No echo" far from the radar can mean the rain is below the beam.
 
 ## Severe mode (`screens/SevereScreen.tsx`)
 

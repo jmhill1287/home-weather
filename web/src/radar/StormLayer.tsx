@@ -1,18 +1,20 @@
 // Storm cells with their past and forecast tracks, tornado vortex signatures (red
-// triangles, on the storm that has one) and mesocyclones (yellow circles), drawn over the radar.
+// triangles, on the storm that has one) and mesocyclones (yellow circles, thicker for
+// stronger rotation), drawn over the radar.
 import { useMemo } from 'react';
 import { clockTime } from '../lib/format';
 import type { WindUnit } from '../lib/settings';
 import { kmhToUnit, WIND_LABEL } from '../lib/format';
 import { GeoLayer, type FeatureCollection } from '../map/GeoLayer';
 import type { StormProduct } from './level3';
-import { approach, findCell, motion, stormLayers } from './storms';
+import { approach, detailLines, findCell, motion, rotationText, stormLayers } from './storms';
 
 const MESO = '#ffd400';
 const NEAR_HOME_KM = 16; // about 10 miles
 
 interface Props {
   tracks: StormProduct | undefined;
+  /** the table of storms: tornado vortex signatures, and each storm's hail, height and rotation */
   tvs: StormProduct | undefined;
   meso: StormProduct | undefined;
   /** the place on screen (home, or another place being looked at) */
@@ -41,7 +43,10 @@ export function StormLayer({ tracks, tvs, meso, place, where, wind, timeZone, vi
         parts.push(`Forecast to pass about ${miles} mi from ${where} around ${clockTime(when, timeZone)} (estimate)`);
       }
     }
-    return { title: `Storm ${id}`, detail: parts.join('. ') || 'No forecast track', color: '#f4f2ee' };
+    if (!parts.length) parts.push('No forecast track');
+    const details = tvs?.details?.get(id);
+    if (details) parts.push(...detailLines(details));
+    return { title: `Storm ${id}`, detail: parts.join('\n'), color: '#f4f2ee' };
   };
 
   return (
@@ -68,12 +73,16 @@ export function StormLayer({ tracks, tvs, meso, place, where, wind, timeZone, vi
         id="storm-meso"
         data={fc(layers.meso)}
         visible={visible}
-        line={{ 'line-color': MESO, 'line-width': 2.5 }}
-        describe={(f) => ({
-          title: 'Mesocyclone',
-          detail: `Rotation about ${Math.round(Number(f.properties.diameterKm) / 1.609344)} mi wide`,
-          color: MESO,
-        })}
+        line={{ 'line-color': MESO, 'line-width': ['interpolate', ['linear'], ['get', 'rank'], 5, 2, 15, 6] }}
+        describe={(f) => {
+          const { diameterKm, rank, spinKmh } = f.properties;
+          const spin = spinKmh ? `, turning at up to ${Math.round(kmhToUnit(Number(spinKmh), wind))} ${WIND_LABEL[wind]}` : '';
+          return {
+            title: 'Mesocyclone',
+            detail: `${rank ? `${rotationText(Number(rank))}\n` : ''}About ${Math.round(Number(diameterKm) / 1.609344)} mi wide${spin}`,
+            color: MESO,
+          };
+        }}
       />
       <GeoLayer
         id="storm-cells"

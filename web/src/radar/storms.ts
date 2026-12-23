@@ -1,7 +1,7 @@
 // Storm cells from the radar's storm tracking (SCIT), tornado vortex signatures and
 // mesocyclones, turned into map features, plus each cell's motion and how close its
 // forecast track comes to home.
-import type { StormFeature, StormProduct } from './level3';
+import type { StormDetails, StormFeature, StormProduct } from './level3';
 
 const R = 6371;
 const toRad = Math.PI / 180;
@@ -62,6 +62,24 @@ export function approach(cell: StormFeature, origin: { lat: number; lon: number 
   return best;
 }
 
+/** From this rank up, the weather service draws rotation as a mesocyclone. */
+const MESO_RANK = 5;
+
+export function rotationText(rank: number) {
+  return rank < MESO_RANK ? 'Weak rotation' : `Rotation strength ${rank} of 25`;
+}
+
+/** A storm's rotation, hail and height, in words. Hail and rotation only get a line when there's some. */
+export function detailLines(d: StormDetails): string[] {
+  const lines: string[] = [];
+  if (d.rank) lines.push(rotationText(d.rank));
+  if (d.hailIn == null) lines.push('Too far from the radar to judge hail');
+  else if (d.hailUnder) lines.push('Small hail possible');
+  else if (d.hailIn > 0) lines.push(`Hail possible, up to ${d.hailIn} in`);
+  lines.push(`Top ${d.topOver ? 'above' : 'about'} ${d.topFt.toLocaleString('en-US')} ft`);
+  return lines;
+}
+
 type Feature = { type: 'Feature'; geometry: unknown; properties: Record<string, unknown> };
 const fc = (features: Feature[]) => ({ type: 'FeatureCollection' as const, features });
 
@@ -112,8 +130,8 @@ export function stormLayers(tracks: StormProduct | undefined, tvs: StormProduct 
         out.meso.features.push({
           type: 'Feature',
           geometry: circle(product, f.x, f.y, f.radiusKm),
-          // the position tells one circle from another, since the radar gives them no names
-          properties: { diameterKm: f.radiusKm * 2, at: `${f.x},${f.y}` },
+          // the position tells one circle from another
+          properties: { diameterKm: f.radiusKm * 2, at: `${f.x},${f.y}`, rank: f.rank ?? 0, spinKmh: f.spinKmh ?? 0 },
         });
       }
     }

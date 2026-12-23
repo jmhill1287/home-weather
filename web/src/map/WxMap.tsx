@@ -115,6 +115,8 @@ interface Props {
   attribution?: 'bottom-right' | 'top-right';
   /** the map shares a scrolling page; on narrow screens a one-finger drag scrolls the page instead of the map */
   pageScroll?: boolean;
+  /** how much of the map's top and bottom is under floating panels right now, so popups keep clear of them */
+  covered?: () => { top: number; bottom: number };
   /** false for a picture of the map that can't be moved or tapped (the Now screen's radar picture) */
   interactive?: boolean;
 }
@@ -129,11 +131,14 @@ export function WxMap({
   focus,
   attribution = 'bottom-right',
   pageScroll = false,
+  covered,
   interactive = true,
 }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const [ctx, setCtx] = useState<MapContextValue | null>(null);
   const registry = useRef(new Map<string, Registered>());
+  const coveredRef = useRef(covered);
+  coveredRef.current = covered;
 
   useEffect(() => {
     const map = new MlMap({
@@ -166,7 +171,8 @@ export function WxMap({
     if (home) mark(home, 'home-marker', 'Home');
     if (place && place !== home) mark(place, 'place-marker', place.label);
 
-    const popup = new Popup({ closeButton: true, maxWidth: '300px', className: 'wx-popup' });
+    // closeOnClick would also close the popup that the same tap just opened
+    const popup = new Popup({ closeButton: true, closeOnClick: false, maxWidth: '300px', className: 'wx-popup' });
     let picks: Picks<MapGeoJSONFeature> | null = null;
     let body: HTMLElement | null = null;
     let shown = '';
@@ -176,14 +182,22 @@ export function WxMap({
         return layers.length ? map.queryRenderedFeatures(e.point, { layers }) : [];
       });
       const items = pickItems(registry.current, picks);
-      if (!items.length) {
+      if (!items.length || (popup.isOpen() && items.every((i) => i.quiet))) {
         popup.remove();
         return;
       }
       shown = popupHtml(items);
       body = document.createElement('div');
       body.innerHTML = shown;
+      const { top, bottom } = coveredRef.current?.() ?? { top: 0, bottom: 0 };
+      popup.setPadding({ top, bottom, left: 0, right: 0 });
       popup.setLngLat(e.lngLat).setDOMContent(body).addTo(map);
+      // high on the map it opens downward: move the map so it fits between the panels
+      const { y } = e.point;
+      const { offsetHeight } = popup.getElement();
+      const lowest = map.getContainer().clientHeight - bottom - offsetHeight - 8;
+      const fit = Math.max(top, Math.min(y, lowest));
+      if (y < offsetHeight + top && fit !== y) map.panBy([0, y - fit], { duration: 250 });
     });
     const refreshPopup = () => {
       if (!popup.isOpen() || !picks || !body) return;

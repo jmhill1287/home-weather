@@ -27,6 +27,13 @@ function day(d: Date) {
   return `${d.getUTCFullYear()}_${String(d.getUTCMonth() + 1).padStart(2, '0')}_${String(d.getUTCDate()).padStart(2, '0')}`;
 }
 
+/** What the archive calls a site's product at a time. Names sort by time. */
+function fileName(site: string, product: string, ms: number) {
+  const id = site.length === 4 ? site.slice(1) : site; // the bucket uses 3-letter ids: KTLX → TLX
+  const d = new Date(ms);
+  return `${id}_${product}_${day(d)}_${d.toISOString().slice(11, 19).replaceAll(':', '_')}`;
+}
+
 async function listKeys(query: string) {
   let response: Response;
   try {
@@ -46,14 +53,13 @@ const listed = new Map<string, string[]>();
 /**
  * Most recent files for a site and product code (N0B, N1G, NST, …), oldest first.
  * A day's list runs to 220 KB on a busy radar and the screen asks every minute, so this
- * asks for a whole day only when a radar has been quiet. Names sort by time.
+ * asks for a whole day only when a radar has been quiet.
  */
 export async function listScans(site: string, product: string, count: number): Promise<ScanRef[]> {
-  const id = site.length === 4 ? site.slice(1) : site; // the bucket uses 3-letter ids: KTLX → TLX
-  const name = `${id}_${product}_`;
-  const slot = `${name}${count}`;
   const now = Date.now();
-  const at = (ms: number) => `${name}${day(new Date(ms))}_${new Date(ms).toISOString().slice(11, 19).replaceAll(':', '_')}`;
+  const at = (ms: number) => fileName(site, product, ms);
+  const name = at(now).split('_', 2).join('_') + '_';
+  const slot = `${name}${count}`;
   const since = (key: string) => listKeys(`prefix=${name}&start-after=${key}`);
   const oldest = listed.get(slot)?.[0];
   // starting from the oldest file, not the newest, picks up any that arrive out of order
@@ -95,6 +101,23 @@ export async function availableTilts(site: string, letter: ProductLetter): Promi
   };
   const found = await Promise.all([0, 1, 2, 3].map(hasFiles));
   return [0, 1, 2, 3].filter((t) => found[t]);
+}
+
+/** A radar with nothing newer than this has stopped sending: its slowest scans take 10 minutes */
+export const QUIET = 20 * 60_000;
+
+/** The first of these radars that is sending a product now, or null. */
+export async function firstSending(sites: string[], letter: ProductLetter): Promise<string | null> {
+  const sending = await Promise.allSettled(
+    sites.map((site) => {
+      const since = fileName(site, productCode(letter, 0), Date.now() - QUIET);
+      return listKeys(`prefix=${since.split('_', 2).join('_')}_&start-after=${since}&max-keys=1`);
+    }),
+  );
+  return sites.find((_, i) => {
+    const s = sending[i];
+    return s.status === 'fulfilled' && s.value.length > 0;
+  }) ?? null;
 }
 
 // ── storm products (small, parsed on the main thread) ─────────────────────

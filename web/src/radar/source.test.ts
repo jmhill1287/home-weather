@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Level3 } from './level3';
-import { dropOlder, listScans, loadLive, loadScan } from './source';
+import { dropOlder, firstSending, listScans, loadLive, loadScan } from './source';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -34,7 +34,7 @@ describe('listing scans', () => {
       const q = new URL(url).searchParams;
       const found = there()
         .filter((k) => k.startsWith(q.get('prefix')!) && k > (q.get('start-after') ?? ''))
-        .slice(0, 1000);
+        .slice(0, Number(q.get('max-keys') ?? 1000));
       returned += found.length;
       return { ok: true, text: async () => found.map((k) => `<Key>${k}</Key>`).join('') };
     });
@@ -55,6 +55,17 @@ describe('listing scans', () => {
       expect(await names('AAA_N0B')).toEqual(expected('AAA_N0B', 8));
       expect(returned).toBeLessThanOrEqual(8);
     }
+  });
+
+  it('finds the nearest radar that is still sending', async () => {
+    add('AAA_N0B', T - 3 * HOUR, T - 40 * MIN, 5 * MIN); // stopped
+    add('BBB_N0C', T - HOUR, T, 5 * MIN); // sending, but not this product
+    add('CCC_N0B', T - HOUR, T, 10 * MIN); // slow, but still going
+    add('DDD_N0B', T - HOUR, T, 5 * MIN);
+    expect(await firstSending(['KAAA', 'KBBB', 'KCCC', 'KDDD'], 'B')).toBe('KCCC');
+    expect(returned).toBeLessThanOrEqual(4);
+    expect(await firstSending(['KAAA', 'KBBB'], 'B')).toBeNull();
+    expect(await firstSending([], 'B')).toBeNull();
   });
 
   it('picks up a file that arrives after a newer one', async () => {

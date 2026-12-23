@@ -50,6 +50,17 @@ describe('an open popup', () => {
     expect(titles(pickItems(layers, tap()))).toEqual(['Storm W7']);
   });
 
+  it('can say there’s no echo, then follow one that arrives', () => {
+    const { now, layers } = map();
+    const reading = () => (now.reading == null ? { title: 'No echo', quiet: true } : { title: `${now.reading} dBZ` });
+    layers.set('radar', { pickAt: reading });
+    now.reading = null;
+    const picks = pickHere(layers, -88, 30, () => []);
+    expect(pickItems(layers, picks)).toEqual([{ title: 'No echo', quiet: true }]);
+    now.reading = 41;
+    expect(pickItems(layers, picks)).toEqual([{ title: '41 dBZ' }]);
+  });
+
   it('updates a storm, and drops it when it’s gone', () => {
     const { now, layers, tap } = map();
     const picks = tap();

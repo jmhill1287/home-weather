@@ -49,21 +49,24 @@ export function buildMesh(l3: Level3, minValue = -Infinity): Mesh {
   const positions = new Float32Array(vertices * 2);
   const levels = new Uint8Array(vertices);
   let v = 0;
-  const lat1 = l3.lat * toRad;
-  const lon1 = l3.lon * toRad;
-  const sinLat1 = Math.sin(lat1);
-  const cosLat1 = Math.cos(lat1);
+  const lon0 = (l3.lon + 180) / 360;
+  const sinLat1 = Math.sin(l3.lat * toRad);
+  const cosLat1 = Math.cos(l3.lat * toRad);
+  // every radial shares the same distances, so work out their sines and cosines once
+  const sinδ = new Float64Array(l3.nbins + 1);
+  const cosδ = new Float64Array(l3.nbins + 1);
+  for (let g = 0; g <= l3.nbins; g++) {
+    const δ = (l3.firstGateKm + g * l3.gateKm) / R;
+    sinδ[g] = Math.sin(δ);
+    cosδ[g] = Math.cos(δ);
+  }
 
-  // great-circle destination, written straight into web mercator
-  const push = (bearing: number, km: number, level: number) => {
-    const δ = km / R;
-    const sinδ = Math.sin(δ);
-    const cosδ = Math.cos(δ);
-    const sinLat2 = sinLat1 * cosδ + cosLat1 * sinδ * Math.cos(bearing);
-    const lat2 = Math.asin(sinLat2);
-    const lon2 = lon1 + Math.atan2(Math.sin(bearing) * sinδ * cosLat1, cosδ - sinLat1 * sinLat2);
-    positions[v * 2] = (lon2 / toRad + 180) / 360;
-    positions[v * 2 + 1] = (1 - Math.log(Math.tan(lat2) + 1 / Math.cos(lat2)) / Math.PI) / 2;
+  // great-circle destination, written straight into web mercator; `edge` counts gate edges from the first
+  const push = (sinBearing: number, cosBearing: number, edge: number, level: number) => {
+    const sinLat2 = sinLat1 * cosδ[edge] + cosLat1 * sinδ[edge] * cosBearing;
+    const Δlon = Math.atan2(sinBearing * sinδ[edge] * cosLat1, cosδ[edge] - sinLat1 * sinLat2);
+    positions[v * 2] = lon0 + Δlon / (2 * Math.PI);
+    positions[v * 2 + 1] = 0.5 - Math.log((1 + sinLat2) / (1 - sinLat2)) / (4 * Math.PI);
     levels[v] = level;
     v++;
   };
@@ -79,6 +82,10 @@ export function buildMesh(l3: Level3, minValue = -Infinity): Mesh {
     const row = r * l3.nbins;
     const a = l3.startAz[r] * toRad;
     const b = (l3.startAz[r] + l3.widthAz[r]) * toRad;
+    const sinA = Math.sin(a);
+    const cosA = Math.cos(a);
+    const sinB = Math.sin(b);
+    const cosB = Math.cos(b);
     let j = 0;
     while (j < l3.nbins) {
       if (!keep(l3.levels[row + j])) {
@@ -87,24 +94,22 @@ export function buildMesh(l3: Level3, minValue = -Infinity): Mesh {
       }
       const s = j;
       while (j < l3.nbins && keep(l3.levels[row + j])) j++;
-      const near = l3.firstGateKm + s * l3.gateKm;
       if (!firstRun) {
         // join from the previous run: repeat its last vertex and this run's first,
         // which makes four zero-area triangles and keeps the strip's parity
         repeatLast();
-        push(a, near, 0);
+        push(sinA, cosA, s, 0);
       }
-      push(a, near, 0);
-      push(b, near, 0);
+      push(sinA, cosA, s, 0);
+      push(sinB, cosB, s, 0);
       for (let g = s; g < j; g++) {
         const level = l3.levels[row + g];
         // neighbors with the same level become one longer quad (flat shading colors
         // it from the far end): about a quarter fewer vertices for velocity, a few
         // percent for reflectivity
         if (g + 1 < j && l3.levels[row + g + 1] === level) continue;
-        const far = l3.firstGateKm + (g + 1) * l3.gateKm;
-        push(a, far, level);
-        push(b, far, level);
+        push(sinA, cosA, g + 1, level);
+        push(sinB, cosB, g + 1, level);
       }
       firstRun = false;
     }

@@ -148,15 +148,19 @@ class RadarGl implements CustomLayerInterface {
   }
 }
 
+/** how far out a scan goes, in km */
+const reach = (l3: Scan['l3']) => l3.firstGateKm + l3.nbins * l3.gateKm;
+
 interface Props {
   scan: Scan | null;
   /** scans kept in the loop, so their GPU copies stay cached */
   loopKeys: string[];
   palette: Palette;
   visible: boolean;
-  describe: (value: number | null, rangeFolded: boolean) => PickItem | null;
-  /** for a popup already open on a reading, when the scan on screen has none there */
-  describeNone: (why: 'loading' | 'range' | 'echo') => PickItem;
+  /** what the scan reads at a tapped point, `km` from the radar */
+  describe: (value: number | null, rangeFolded: boolean, km: number) => PickItem | null;
+  /** no echo at the point; or, for a popup already open, the scan is still loading or doesn't reach it */
+  describeNone: (why: 'loading' | 'range' | 'echo', km: number) => PickItem;
 }
 
 export function RadarLayer({ scan, loopKeys, palette, visible, describe, describeNone }: Props) {
@@ -176,18 +180,14 @@ export function RadarLayer({ scan, loopKeys, palette, visible, describe, describ
     const unregister = ctx.register('radar', {
       layerIds: ['radar'],
       pickAt: (lng, lat) => {
-        const s = gl.scan;
-        if (!s || hidden()) return null;
-        const v = valueAt(s.l3, lng, lat);
-        return v ? describeRef.current(v.value, v.rangeFolded) : null;
-      },
-      noneAt: (lng, lat) => {
-        if (hidden()) return null;
         const l3 = gl.scan?.l3;
-        if (!l3) return describeNoneRef.current('loading');
-        const reach = l3.firstGateKm + l3.nbins * l3.gateKm;
-        return describeNoneRef.current(distanceKm(l3.lat, l3.lon, lat, lng) > reach ? 'range' : 'echo');
+        if (!l3 || hidden()) return null;
+        const km = distanceKm(l3.lat, l3.lon, lat, lng);
+        const v = valueAt(l3, lng, lat);
+        if (v) return describeRef.current(v.value, v.rangeFolded, km);
+        return km <= reach(l3) ? describeNoneRef.current('echo', km) : null;
       },
+      noneAt: () => (hidden() ? null : describeNoneRef.current(gl.scan ? 'range' : 'loading', 0)),
     });
     return () => {
       unregister();

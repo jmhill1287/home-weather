@@ -112,3 +112,9 @@ export function bounds(geometry: Geometry | null | undefined): [[number, number]
     [Math.max(...xs), Math.max(...ys)],
   ];
 }
+
+/** Height of a radar beam's middle above the radar, in km, `km` away. The usual 4/3 earth radius allows for the air bending it down. */
+export function beamHeightKm(km: number, elevation: number) {
+  const r = (6371 * 4) / 3;
+  return Math.sqrt(km * km + r * r + 2 * km * r * Math.sin((elevation * Math.PI) / 180)) - r;
+}

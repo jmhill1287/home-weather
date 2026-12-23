@@ -543,7 +543,15 @@ Five things from an audit of the radar that could mislead in severe weather:
 - [x] The lists of radar files, asked for every minute or so, came to 15 to 25 MB an hour, more than the radar itself. Now about 0.5 MB (measured at KMOB, KEOX and KTLX). `listScans` asks only for files since the oldest one in the loop, and reads a whole day only when a radar has been quiet. The live feed asks whether the next volume has started instead of listing all of them, and lists them all only when the next one is 12 minutes overdue.
 - [x] Scans that leave the loop are let go, and at most 16 (two loops) are kept. Replaying an hour of the Apr 2, 2025 Paducah outbreak: 109 MB held instead of 233, and 121 instead of 329 after looking at three products. The live sweep is kept for one radar at a time.
 - [x] The Radar screen starts with the nearest radar instead of Oklahoma City's while the weather service looks up the place's own. They were the same for 49 of 50 cities. The other was New Orleans, whose old radar (KLIX) was still in the list; Hammond (KHDC) replaced it, so KLIX is gone.
-- Still open from the audit: faster decoding, keeping your place when switching products, a nearby radar when one is down, more about each storm, and hairline gaps in the live sweep.
+
+### Phase 20: The rest of the radar audit (2026-12-23) (done)
+- [x] The loop goes by time, not position (`radar/loop.ts`). Switching product or tilt, or a new scan arriving, keeps the moment on screen, and that scan loads first. A different radar starts at its newest.
+- [x] When a radar's newest scan is 20 minutes old, the panel offers the nearest one that is sending and reaches the place. It stays quiet while the live feed still works.
+- [x] A tapped storm shows its rotation, hail and height, from the table of storms (NCR). A mesocyclone shows its strength and speed, from the table in its own file (NMD), and is drawn thicker the stronger it is. Checked on 854 storms and 534 circles. That table stops at the 36 strongest circles; any others show no strength.
+- [x] Scans unpack and draw in 28 ms instead of 66 on a desktop, with identical output on 112 real files. 400 damaged files were all rejected.
+- [x] Tapping where the map is blank says "No echo", and radar readings give the beam's height.
+- [x] The live sweep's radials meet, so no hairline gaps show.
+- [x] A second tap on a map moves an open popup instead of only closing it, and popups keep clear of the radar panel.
 
 ### Order
 8 → 9 → 10 → 11, since each builds on the one before. Phase 12 doesn't depend on any of them.

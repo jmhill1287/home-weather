@@ -5,6 +5,8 @@ export interface PickItem {
   title: string;
   detail?: string;
   color?: string;
+  /** not worth moving an open popup for: a tap that finds nothing else closes it instead */
+  quiet?: boolean;
 }
 
 /** A drawn feature, as far as popups care */

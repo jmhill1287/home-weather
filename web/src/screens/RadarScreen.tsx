@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Segmented } from '../components/Segmented';
 import { usePoint, useWarnings, useWatches } from '../data/queries';
 import { age, clockTime, kmhToUnit, WIND_LABEL } from '../lib/format';
+import { beamHeightKm } from '../lib/geo';
 import { useNow } from '../lib/hooks';
 import { runWithRetry } from '../lib/retry';
 import { useHomeSevere } from '../lib/severe';
@@ -14,6 +15,7 @@ import { RADAR_ZOOM, WxMap } from '../map/WxMap';
 import { colorAt, CORRELATION, cssGradient, DIFFERENTIAL, PHASE, REFLECTIVITY, VELOCITY, type Palette } from '../radar/colormaps';
 import { forecastFrames, forecastKind, fromNow, PRECIP_TYPES, rampGradient, runAge } from '../radar/forecast';
 import { ForecastLayer } from '../radar/ForecastLayer';
+import { loadOrder, nearest } from '../radar/loop';
 import { MosaicLayer } from '../radar/MosaicLayer';
 import { RadarLayer } from '../radar/RadarLayer';
 import { motionAt, tracking, type TimedMotion } from '../radar/relative';
@@ -22,6 +24,7 @@ import { RADAR_SITES, sitesNear } from '../radar/sites';
 import {
   availableTilts,
   dropOlder,
+  firstSending,
   forecastRun,
   hasLive,
   listScans,
@@ -33,6 +36,7 @@ import {
   MOSAIC_MINUTES,
   mosaicValid,
   productCode,
+  QUIET,
   relativeKey,
   type ForecastKind,
   type ProductLetter,
@@ -56,6 +60,7 @@ const MODES: [Mode, string][] = [
   ...(Object.keys(PRODUCT_INFO) as ProductLetter[]).map((l): [Mode, string] => [l, PRODUCT_INFO[l].label]),
 ];
 const LOOP_LENGTH = 8;
+const RANGE_KM: Record<ProductLetter, number> = { B: 460, G: 300, C: 300, X: 300, K: 300 };
 const MIN = 60_000;
 type Span = 'radar' | 'forecast';
 const SPANS: [Span, string][] = [
@@ -65,11 +70,16 @@ const SPANS: [Span, string][] = [
 const NO_MOTIONS: TimedMotion[] = [];
 const AGE_CLASS = { fresh: '', stale: ' radar__age--stale', old: ' radar__age--old' };
 
-/** Load scans in the background, newest first, and hand back the ones that are ready (oldest first). */
-function useScans(refs: ScanRef[] | undefined) {
+/**
+ * Load scans in the background, newest first, and hand back the ones that are ready (oldest first).
+ * With `at`, the time being looked at, that scan loads first and `waiting` says it isn't here yet.
+ */
+function useScans(refs: ScanRef[] | undefined, at: number | null) {
   const [loaded, setLoaded] = useState<Map<string, Scan>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const keys = refs?.map((r) => r.key).join('|') ?? '';
+  const atRef = useRef(at);
+  atRef.current = at;
   useEffect(() => {
     setError(null);
     if (!refs?.length) return;
@@ -77,7 +87,7 @@ function useScans(refs: ScanRef[] | undefined) {
     dropOlder(refs);
     setLoaded((prev) => new Map([...prev].filter(([key]) => refs.some((r) => r.key === key))));
     return runWithRetry(
-      [...refs].reverse(),
+      loadOrder(refs, (r) => r.time, atRef.current),
       async (ref, stopped) => {
         const scan = await loadScan(ref);
         if (!stopped()) setLoaded((prev) => (prev.has(ref.key) ? prev : new Map(prev).set(ref.key, scan)));
@@ -86,12 +96,15 @@ function useScans(refs: ScanRef[] | undefined) {
     );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys]);
-  const scans = (refs ?? []).map((r) => loaded.get(r.key)).filter((s): s is Scan => !!s);
-  return { scans, error };
+  const wanted = at != null && refs?.length ? refs[nearest(refs.map((r) => r.time), at)] : null;
+  // hold the others back until then, so the loop doesn't jump to another time and back
+  const waiting = !error && (refs ? !!wanted && !loaded.has(wanted.key) : at != null);
+  const scans = waiting ? [] : (refs ?? []).map((r) => loaded.get(r.key)).filter((s): s is Scan => !!s);
+  return { scans, error, waiting };
 }
 
-/** Storm relative versions of velocity scans, by the original scan's key, newest computed first. */
-function useRelative(scans: Scan[], motions: TimedMotion[], enabled: boolean) {
+/** Storm relative versions of velocity scans, by the original scan's key: the one at `at` first, then newest first. */
+function useRelative(scans: Scan[], motions: TimedMotion[], enabled: boolean, at: number | null) {
   const [ready, setReady] = useState<Map<string, Scan>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const jobs = enabled
@@ -103,7 +116,7 @@ function useRelative(scans: Scan[], motions: TimedMotion[], enabled: boolean) {
   useEffect(() => {
     setError(null);
     return runWithRetry(
-      [...jobs].reverse(),
+      loadOrder(jobs, (j) => j.scan.l3.time, at),
       async (job, stopped) => {
         const relative = await loadRelative(job.scan, job.motion);
         if (stopped()) return;
@@ -120,7 +133,7 @@ function useRelative(scans: Scan[], motions: TimedMotion[], enabled: boolean) {
   return { ready, error };
 }
 
-/** The newest storm product issued no later than the scan being shown. */
+/** The newest storm product issued no later than the scan being shown, and not long before it. */
 function useStormAt(site: string, code: 'NST' | 'NCR' | 'NMD', at: Date | undefined, enabled: boolean, fast: boolean) {
   const list = useQuery({
     queryKey: ['storm-list', site, code],
@@ -128,7 +141,8 @@ function useStormAt(site: string, code: 'NST' | 'NCR' | 'NMD', at: Date | undefi
     enabled,
     refetchInterval: fast ? MIN : 2 * MIN,
   });
-  const ref = at ? [...(list.data ?? [])].reverse().find((r) => r.time.getTime() <= at.getTime() + 2 * MIN) : undefined;
+  const ago = (r: ScanRef) => at!.getTime() - r.time.getTime();
+  const ref = at ? [...(list.data ?? [])].reverse().find((r) => ago(r) >= -2 * MIN && ago(r) < QUIET) : undefined;
   return useQuery({
     queryKey: ['storm', ref?.key],
     queryFn: () => loadStorm(ref!),
@@ -185,6 +199,14 @@ export default function RadarScreen() {
     [nearPlace, siteInfo],
   );
 
+  /** the time of the radar scan on screen, or null to follow the newest */
+  const [pinned, setPinned] = useState<number | null>(null);
+  const chooseSite = (id: string) => {
+    setChosenSite(id === point.data?.radarStation ? null : id);
+    setPinned(null);
+    setPicking(false);
+  };
+
   // ── single-site scans
   const siteMode = mode !== 'mosaic';
   const letter: ProductLetter = siteMode ? mode : 'B';
@@ -202,7 +224,7 @@ export default function RadarScreen() {
     enabled: siteMode,
     refetchInterval: fast ? 30_000 : MIN,
   });
-  const { scans: archived, error: scanError } = useScans(siteMode ? refs.data : undefined);
+  const { scans: archived, error: scanError, waiting } = useScans(siteMode ? refs.data : undefined, pinned);
 
   // the newest lowest-tilt sweep from the real-time Level 2 feed, minutes ahead of Level 3
   const liveEnabled = siteMode && tilt === (tilts.data?.[0] ?? 0) && hasLive(letter);
@@ -215,7 +237,8 @@ export default function RadarScreen() {
     gcTime: 0,
   });
   const newestArchived = archived.at(-1)?.l3.time.getTime() ?? 0;
-  const liveScan = liveEnabled && live.data && live.data.l3.time.getTime() > newestArchived + 30_000 ? live.data : null;
+  const liveReady = liveEnabled && (!waiting || !!refs.error) && live.data;
+  const liveScan = liveReady && liveReady.l3.time.getTime() > newestArchived + 30_000 ? liveReady : null;
   const scans = liveScan ? [...archived, liveScan] : archived;
 
   // ── storm relative velocity: the same scans with the storms' own motion taken out
@@ -238,7 +261,7 @@ export default function RadarScreen() {
     : motions.error
       ? 'Storm relative is off: the storm motion didn’t load'
       : null;
-  const { ready: relativeScans, error: relativeError } = useRelative(scans, motions.data ?? NO_MOTIONS, relative);
+  const { ready: relativeScans, error: relativeError } = useRelative(scans, motions.data ?? NO_MOTIONS, relative, pinned);
 
   // ── mosaic
   const valid = useQuery({ queryKey: ['mosaic-valid'], queryFn: mosaicValid, enabled: !siteMode, refetchInterval: MIN });
@@ -269,12 +292,10 @@ export default function RadarScreen() {
   const pastCount = pastTimes.length;
   const pastLast = pastCount - 1;
   const times = [...pastTimes, ...frames.map((f) => f.time)];
-  /** the radar scan on screen; -1 follows the newest */
-  const [pastIndex, setPastIndex] = useState(-1);
   /** the forecast frame on screen, or null while showing radar */
   const [future, setFuture] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
-  const pastCurrent = pastIndex < 0 || pastIndex > pastLast ? pastLast : pastIndex;
+  const pastCurrent = pinned == null ? pastLast : nearest(pastTimes, pinned);
   const futureIndex = future != null && frames.length ? Math.min(future, frames.length - 1) : null;
   const inFuture = futureIndex != null;
   /** Forecast is picked but its frames haven't come yet */
@@ -282,16 +303,13 @@ export default function RadarScreen() {
   const current = inFuture ? pastCount + futureIndex : pastCurrent;
   const span: Span = future != null ? 'forecast' : 'radar';
 
-  // follow the newest scan unless the person has scrubbed back
-  useEffect(() => {
-    if (!playing) setPastIndex(-1);
-  }, [site, code, mode]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // play radar or forecast, holding on the last frame for a moment before starting over
   const hold = useRef(0);
   const wait = useRef(0);
   const framesRef = useRef(frames);
   framesRef.current = frames;
+  const pastRef = useRef(pastTimes);
+  pastRef.current = pastTimes;
   useEffect(() => {
     if (!playing || (inFuture ? frames.length : pastCount) < 2) return;
     const id = setInterval(() => {
@@ -310,17 +328,20 @@ export default function RadarScreen() {
           return 0;
         });
       } else {
-        setPastIndex((i) => {
-          const at = i < 0 ? pastLast : i;
-          if (at < pastLast) return at + 1;
-          if (hold.current++ < 2) return at;
+        setPinned((p) => {
+          const list = pastRef.current;
+          const last = list.length - 1;
+          if (last < 0) return p;
+          const at = p == null ? last : nearest(list, p);
+          if (at < last) return at + 1 === last ? null : list[at + 1].getTime();
+          if (hold.current++ < 2) return p;
           hold.current = 0;
-          return 0;
+          return list[0].getTime();
         });
       }
     }, 650);
     return () => clearInterval(id);
-  }, [playing, inFuture, pastLast, pastCount, frames.length]);
+  }, [playing, inFuture, pastCount, frames.length]);
 
   const chooseSpan = (s: Span) => {
     hold.current = 0;
@@ -328,16 +349,35 @@ export default function RadarScreen() {
     if (s === 'forecast') setFuture(0);
     else {
       setFuture(null);
-      setPastIndex(-1);
+      setPinned(null);
     }
   };
 
   const shownTime = times[current];
-  const pastTime = pastTimes[pastCurrent];
-  const latestTime = pastTimes[pastLast];
+  // while a scan loads, the storms can already be the ones from its time
+  const pastTime = pastTimes[pastCurrent] ?? (pinned != null ? new Date(pinned) : undefined);
+  // the scan being looked at can load before the newest one, so go by the list unless a file failed
+  const newestListed = siteMode && pastCount && !scanError ? refs.data?.at(-1)?.time : undefined;
+  const latestTime = newestListed && newestListed > pastTimes[pastLast] ? newestListed : pastTimes[pastLast];
   const runClass = run.data ? AGE_CLASS[runAge(run.data, now)] : '';
   const minutesOld = latestTime ? (now.getTime() - latestTime.getTime()) / MIN : 0;
-  const ageClass = minutesOld >= 20 ? ' radar__age--old' : minutesOld >= 10 ? ' radar__age--stale' : '';
+  const ageClass = minutesOld >= QUIET / MIN ? ' radar__age--old' : minutesOld >= 10 ? ' radar__age--stale' : '';
+
+  // the radar has stopped sending: offer the nearest one that is, if the place is within its range
+  const quiet =
+    siteMode &&
+    refs.isSuccess &&
+    !waiting &&
+    (!liveEnabled || live.isFetched) &&
+    (latestTime ? minutesOld >= QUIET / MIN : !refs.data.length);
+  const others = nearby.filter((s) => s.id !== site && s.km <= RANGE_KM[letter]);
+  const backup = useQuery({
+    queryKey: ['backup-radar', others.map((s) => s.id).join(), letter],
+    queryFn: () => firstSending(others.map((s) => s.id), letter),
+    enabled: quiet,
+    refetchInterval: 2 * MIN,
+  });
+  const offer = quiet ? others.find((s) => s.id === backup.data) : undefined;
 
   const info = PRODUCT_INFO[letter];
   const palette = info.palette;
@@ -360,10 +400,18 @@ export default function RadarScreen() {
 
   const elevation = scan ? `${scan.l3.elevation.toFixed(1)}°` : '';
   const showingLive = !!scan && scan === liveScan;
-  const describe = (value: number | null, rangeFolded: boolean) => {
+  /** which reading this is, and how high up: far from the radar the beam passes over whatever is lower */
+  const source = (km: number) => {
+    const feet = beamHeightKm(km, scan?.l3.elevation ?? 0) * 3280.84;
+    const step = feet < 10_000 ? 100 : 1000;
+    return `${name} at ${elevation}, about ${(Math.round(feet / step) * step).toLocaleString('en-US')} ft above the radar`;
+  };
+  const describe = (value: number | null, rangeFolded: boolean, km: number) => {
     if (rangeFolded) return { title: 'Range folded', detail: 'The radar can’t measure velocity here', color: '#7b3fbf' };
     if (value == null) return null;
-    const detail = `${name} at ${elevation}`;
+    // too faint to be weather, and the map leaves it blank
+    if (letter === 'B' && value < palette.stops[0][0]) return describeNone('echo', km);
+    const detail = source(km);
     const color = hex(colorAt(palette, value));
     switch (letter) {
       case 'G': {
@@ -382,11 +430,10 @@ export default function RadarScreen() {
     }
   };
 
-  // what an open popup says once the frame on screen has no reading at its spot
-  const describeNone = (why: 'loading' | 'range' | 'echo') => {
-    if (why === 'loading') return { title: 'No reading', detail: name };
-    const detail = `${name} at ${elevation}`;
-    return why === 'range' ? { title: 'Out of the radar’s range', detail } : { title: 'No echo', detail };
+  // nothing there: no echo, or an open popup whose spot the frame on screen has no reading for
+  const describeNone = (why: 'loading' | 'range' | 'echo', km: number) => {
+    if (why === 'echo') return { title: 'No echo', detail: source(km), quiet: true };
+    return why === 'loading' ? { title: 'No reading', detail: name } : { title: 'Out of the radar’s range', detail: `${name} at ${elevation}` };
   };
 
   // keep the map's attribution just above the floating panel
@@ -399,6 +446,15 @@ export default function RadarScreen() {
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
+
+  /** the parts of the map under the controls; on a wide screen there's room beside them */
+  const topRef = useRef<HTMLDivElement>(null);
+  const covered = () => {
+    const panel = panelRef.current;
+    const top = topRef.current;
+    if (!panel || !top || panel.offsetWidth < window.innerWidth / 2) return { top: 0, bottom: 0 };
+    return { top: top.offsetTop + top.offsetHeight, bottom: panel.offsetParent!.clientHeight - panel.offsetTop };
+  };
 
   // the panel folds down to just the loop, so more of the map shows on a phone
   const compact = settings.radarControls === 'compact';
@@ -437,9 +493,11 @@ export default function RadarScreen() {
 
   const loading = siteMode ? !scans.length : !valid.data;
   const manyTilts = !!tilts.data && tilts.data.length > 1;
-  const noTilts = siteMode && tilts.data && tilts.data.length === 0;
+  const noTilts = siteMode && tilts.data && tilts.data.length === 0 && !scans.length;
   const problem = noTilts
-    ? `${site} isn’t sending ${info.name.toLowerCase()} right now`
+    ? offer
+      ? null // the offer says so
+      : `${site} isn’t sending ${info.name.toLowerCase()} right now`
     : siteMode
       ? ((refs.error as Error | null)?.message ?? scanError ?? (relative ? relativeError : null))
       : (valid.error as Error | null)?.message;
@@ -450,7 +508,7 @@ export default function RadarScreen() {
 
   return (
     <div className="radar" style={{ '--panel-h': `${panelHeight}px` } as CSSProperties}>
-      <WxMap className="radar__map" home={home} place={place} homeZoom={RADAR_ZOOM} label="Radar map">
+      <WxMap className="radar__map" home={home} place={place} homeZoom={RADAR_ZOOM} label="Radar map" covered={covered}>
         <MosaicLayer valid={valid.data} frame={inFuture ? -1 : current} visible={!siteMode} />
         <RadarLayer
           scan={scan}
@@ -488,7 +546,7 @@ export default function RadarScreen() {
         />
       </WxMap>
 
-      <div className="radar__top">
+      <div ref={topRef} className="radar__top">
         {siteMode ? (
           <button className="radar__site" aria-expanded={picking} onClick={() => setPicking(!picking)}>
             <span className="radar__site-id">{site}</span>
@@ -522,10 +580,7 @@ export default function RadarScreen() {
                 <button
                   className="radar__sites-item"
                   aria-current={s.id === site ? 'true' : undefined}
-                  onClick={() => {
-                    setChosenSite(s.id === point.data?.radarStation ? null : s.id);
-                    setPicking(false);
-                  }}
+                  onClick={() => chooseSite(s.id)}
                 >
                   <span className="radar__site-id">{s.id}</span>
                   <span>{s.name}</span>
@@ -539,6 +594,18 @@ export default function RadarScreen() {
 
       <section ref={panelRef} className={`radar__panel${compact ? ' radar__panel--compact' : ''}`} aria-label="Radar controls">
         {fold}
+        {offer && !inFuture && (
+          <div className="radar__offer">
+            <p className="problem" role="status">
+              {latestTime
+                ? `${site}’s last scan was ${age(latestTime, now)}.`
+                : `${site} isn’t sending ${info.name.toLowerCase()} right now.`}
+            </p>
+            <button className="button" onClick={() => chooseSite(offer.id)}>
+              Switch to {offer.id}, {offer.name} ({Math.round(offer.km / 1.609344)} mi)
+            </button>
+          </div>
+        )}
         {/* the product picks what the radar shows; the forecast is always the model's composite */}
         {!compact && span === 'radar' && (
           <Segmented<Mode> legend="Radar product" hideLegend name="radar-mode" value={mode} options={MODES} onChange={setMode} />
@@ -627,7 +694,7 @@ export default function RadarScreen() {
               if (i >= pastCount) setFuture(i - pastCount);
               else {
                 setFuture(null);
-                setPastIndex(i === pastLast ? -1 : i);
+                setPinned(i === pastLast ? null : times[i].getTime());
               }
             }}
             label={timeLabel}

@@ -190,6 +190,18 @@
   cursor: pointer;
   touch-action: none;
 }
+/* another radar to use while this one isn't sending */
+.radar__offer {
+  display: grid;
+  gap: 8px;
+}
+.radar__offer .problem {
+  margin: 0;
+}
+.radar__offer .button {
+  min-height: 44px;
+  background: var(--dusk);
+}
 .radar__fold:hover {
   color: var(--lamplight);
 }

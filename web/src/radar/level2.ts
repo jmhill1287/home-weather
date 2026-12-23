@@ -115,6 +115,30 @@ export function readRadials(input: Uint8Array, bunzip2: (data: Uint8Array) => Ui
 // 16-bit moments (ZDR) are squeezed into 254 levels over this range for drawing
 const QUANTIZE: Record<string, [number, number]> = { ZDR: [-8, 8] };
 
+/**
+ * Each radial's edges. Radials come about half a degree apart, not exactly, so each one
+ * stretches or shrinks to meet its neighbors halfway; otherwise hairline gaps show between
+ * them. Where one is missing altogether, the gap stays.
+ */
+export function radialEdges(radials: { az: number; width: number }[]) {
+  const start = new Float32Array(radials.length);
+  const width = new Float32Array(radials.length);
+  const order = radials.map((_, i) => i).sort((a, b) => radials[a].az - radials[b].az);
+  /** from the middle of one radial to its edge with the next */
+  const half = order.map((i, k) => {
+    const next = radials[order[(k + 1) % order.length]];
+    const apart = (next.az - radials[i].az + 360) % 360;
+    const usual = (radials[i].width + next.width) / 2;
+    return order.length > 1 && apart < usual * 1.5 ? [apart / 2, apart / 2] : [radials[i].width / 2, next.width / 2];
+  });
+  order.forEach((i, k) => {
+    const before = half[(k + order.length - 1) % order.length][1];
+    start[i] = (radials[i].az - before + 360) % 360;
+    width[i] = before + half[k][0];
+  });
+  return { start, width };
+}
+
 /** Build a drawable sweep for one moment from one tilt's radials. */
 export function buildSweep(radials: Radial[], moment: Moment): Level3 | null {
   const withMoment = radials.filter((r) => r.moments.has(moment));
@@ -123,8 +147,7 @@ export function buildSweep(radials: Radial[], moment: Moment): Level3 | null {
   const nbins = Math.max(...withMoment.map((r) => r.moments.get(moment)!.gates));
   const nradials = withMoment.length;
   const levels = new Uint8Array(nradials * nbins);
-  const startAz = new Float32Array(nradials);
-  const widthAz = new Float32Array(nradials);
+  const { start: startAz, width: widthAz } = radialEdges(withMoment);
   const lut = new Float32Array(256).fill(NaN);
   const q = QUANTIZE[moment];
   if (q) {
@@ -136,8 +159,6 @@ export function buildSweep(radials: Radial[], moment: Moment): Level3 | null {
 
   withMoment.forEach((r, i) => {
     const block = r.moments.get(moment)!;
-    startAz[i] = (r.az - r.width / 2 + 360) % 360;
-    widthAz[i] = r.width;
     const row = i * nbins;
     if (q) {
       const step = (q[1] - q[0]) / 253;
