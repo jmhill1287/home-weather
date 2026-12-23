@@ -254,9 +254,10 @@ Part 1, from Level 3 (done):
 Part 2, Level 2 and real time:
 - [x] Level 2 decoder (`web/src/radar/level2.ts`): message 31 radials, REF / VEL / RHO / ZDR, 16-bit ZDR squeezed to 8 bits. Decodes saved volumes (Harvey 2017, Ian 2022, D.C. 2022).
 - [x] Real-time lowest tilt from the chunks bucket (`live.ts`, in the worker): newest volume with the 999 → 1 wrap, fetches only new chunks, stops once the lowest reflectivity and velocity sweeps are complete (~1.2 MB per volume). Appears as the newest loop notch (a ring) when it's newer than Level 3, tagged "Live, Level 2".
-- [ ] Watch the live notch appear in the browser between a new volume starting and its Level 3 file arriving (pipeline tested in Node against the live feed; not yet seen on screen)
+- [x] Watch the live notch appear in the browser between a new volume starting and its Level 3 file arriving (seen 2026-12-23: KEOX reflectivity, 113 s ahead of Level 3)
+- Since 2026-12-23 the live sweep is for reflectivity, CC and ZDR only, not velocity; see Phase 17.
 
-Not planned (decided 2026-12-05): full Level 2 volumes (every tilt), velocity dealiasing, storm-relative velocity, hydrometeor classification and hurricane-size memory work. They help someone reading storm structure; for getting ready at home, NWS warnings, storm tracks, tornado signatures and correlation coefficient already cover it. They're in the Phase 6 backlog. The classic radar is still served at `/classic/` for anything else; its link in the Radar panel was removed on Dec 17 at the owner's request.
+Not planned (decided 2026-12-05; storm-relative velocity was on this list until Phase 17): full Level 2 volumes (every tilt), velocity dealiasing, hydrometeor classification and hurricane-size memory work. They help someone reading storm structure; for getting ready at home, NWS warnings, storm tracks, tornado signatures and correlation coefficient already cover it. They're in the Phase 6 backlog. The classic radar is still served at `/classic/` for anything else; its link in the Radar panel was removed on Dec 17 at the owner's request.
 
 ### Phase 4: Home Assistant alerts (done, except the optional morning summary)
 Set up in Home Assistant (reviewed 2026-12-05, changed 2026-12-17 with your OK):
@@ -291,7 +292,7 @@ Set up in Home Assistant (reviewed 2026-12-05, changed 2026-12-17 with your OK):
 - Not checked yet: playback with the phone locked in the installed app
 
 ### Phase 6: Backlog
-- Full Level 2 radar, dealiasing, storm-relative velocity, hydrometeor classification (moved from Phase 3b)
+- Full Level 2 radar, dealiasing, hydrometeor classification (moved from Phase 3b). Storm-relative velocity was here too; it's done, see Phase 17.
 - Mesoanalysis images (SPC meso page: CAPE, shear, STP)
 - Hurricane tracks and cones (port of the existing module)
 - HA extras: flash lights or announce on speakers for a Tornado Warning; a weather card on your HA dashboard
@@ -521,6 +522,14 @@ Notes from building it:
 - [x] Each of the 10 days shows two icons, daytime and night, each with its own rain chance (`DayWx.daytime` and `.night`). A sunny day with storms after dark read as a stormy day.
 - [x] The Outlook screen's watches, mesoscale discussions and storm reports are only those within 100 miles of the place. Distances to an area are now to its nearest edge rather than its nearest corner, which also tightens "warnings within 100 miles" and "within 50 miles".
 - [x] The Alerts screen's "Elsewhere in (state)" list is gone, and with it the statewide alerts request.
+
+### Phase 17: Storm relative velocity (2026-12-23) (done)
+- [x] A "Storm relative" switch inside Velocity, beside the tilts: the same scans with the storms' own motion taken out, so rotation stands out (`radar/relative.ts`, computed in the worker). It keeps the loop's place, works at every tilt, and shows the motion used ("Storms moving northeast at 51 mph").
+- [x] The motion is the radar's own average, read from the header of its storm relative product (N0S, 56), matched to each scan by time. That product is only 1 km and 16 colors, so its picture isn't used.
+- [x] With no storms tracked for 15 minutes the switch is off and says so.
+- [x] Velocity no longer uses the live Level 2 sweep. Raw Level 2 winds past the radar's limit wrap around and read as blowing the other way: 21% of gates in the Mar 31, 2023 Little Rock tornado scan, the tornado's own winds among them. Level 3 velocity is already corrected, and came 1 to 2 minutes after the scan started on the radars checked. The live feed now stops once the lowest reflectivity sweep is in.
+- [x] Checked against NWS's own product for that Little Rock scan (37,053 gates): the same color on 97.7%, within one color step on all.
+- Limit: one average motion for the whole picture, so a storm moving differently from the rest is slightly off. Using a tapped storm's own motion could come later.
 
 ### Order
 8 → 9 → 10 → 11, since each builds on the one before. Phase 12 doesn't depend on any of them.

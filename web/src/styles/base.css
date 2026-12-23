@@ -439,6 +439,11 @@ button {
   color: var(--dusk);
   font-weight: 700;
 }
+.choice__option input:disabled + span {
+  color: var(--haze);
+  cursor: default;
+  opacity: 0.6;
+}
 .choice__option input:focus-visible + span {
   outline: 2px solid var(--lamplight);
   outline-offset: -4px;

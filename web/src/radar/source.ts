@@ -1,10 +1,11 @@
 // Finding and loading radar scans.
 //   Single site: NEXRAD Level 3 files in the public unidata-nexrad-level3 S3 bucket.
 //   Mosaic: Iowa State's national composite tiles (current plus 5-minute history).
-import { parseStormProduct, type Level3, type StormProduct } from './level3';
+import { parseMeanMotion, parseStormProduct, type Level3, type StormProduct } from './level3';
 import type { Mesh } from './mesh';
 import type { Moment } from './level2';
 import type { WorkerRequest } from './radar.worker';
+import type { MeanMotion, TimedMotion } from './relative';
 
 const S3 = 'https://unidata-nexrad-level3.s3.amazonaws.com';
 
@@ -86,6 +87,34 @@ export function loadStorm(ref: ScanRef): Promise<StormProduct> {
   return promise;
 }
 
+// ── storm motion, for storm relative velocity ─────────────────────────────
+
+const motionCache = new Map<string, Promise<TimedMotion>>();
+
+function loadMotion(ref: ScanRef): Promise<TimedMotion> {
+  const hit = motionCache.get(ref.key);
+  if (hit) return hit;
+  const promise = fetch(ref.url)
+    .then((r) => {
+      if (!r.ok) throw new Error(`Storm motion returned ${r.status}`);
+      return r.arrayBuffer();
+    })
+    .then((buf) => parseMeanMotion(new Uint8Array(buf)));
+  promise.catch(() => motionCache.delete(ref.key));
+  motionCache.set(ref.key, promise);
+  while (motionCache.size > 40) motionCache.delete(motionCache.keys().next().value!);
+  return promise;
+}
+
+/** Average storm motion for a radar's last `count` volume scans, oldest first. */
+export async function loadMotions(site: string, count: number): Promise<TimedMotion[]> {
+  const refs = await listScans(site, 'N0S', count);
+  const results = await Promise.allSettled(refs.map(loadMotion));
+  const loaded = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []));
+  if (refs.length && !loaded.length) throw new Error('Could not load storm motion');
+  return loaded;
+}
+
 // ── decoding in the worker, with a small cache ───────────────────────────
 
 export interface Scan {
@@ -142,9 +171,31 @@ export function loadScan(ref: ScanRef): Promise<Scan> {
   return promise;
 }
 
+/** A velocity scan with the storms' motion taken out. */
+export function loadRelative(scan: Scan, motion: MeanMotion): Promise<Scan> {
+  const key = relativeKey(scan, motion);
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const promise = ask({ kind: 'relative', key, l3: scan.l3, motion }).then((r) => {
+    if (!('l3' in r)) throw new Error('Storm relative velocity could not be computed');
+    return { key, l3: r.l3, mesh: r.mesh };
+  });
+  promise.catch(() => cache.delete(key));
+  cache.set(key, promise);
+  while (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return promise;
+}
+
+export function relativeKey(scan: Scan, motion: MeanMotion) {
+  return `${scan.key}@${motion.bearing.toFixed(1)}/${motion.kmh.toFixed(1)}`;
+}
+
 // ── live lowest tilt from the Level 2 chunks feed ─────────────────────────
 
-const LIVE_MOMENT: Partial<Record<ProductLetter, Moment>> = { B: 'REF', G: 'VEL', C: 'RHO', X: 'ZDR' };
+// Not velocity: Level 2 velocity is raw, so winds past the radar's limit (often about 60 mph)
+// wrap around and read as blowing the other way. Level 3 velocity has been corrected for that,
+// and comes only a minute or so later.
+const LIVE_MOMENT: Partial<Record<ProductLetter, Moment>> = { B: 'REF', C: 'RHO', X: 'ZDR' };
 const lastLive = new Map<string, Scan>();
 
 export function hasLive(letter: ProductLetter) {

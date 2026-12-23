@@ -5,6 +5,7 @@
 //   phase (163).
 //   Storm products: storm tracks (58), tornado vortex signatures (61) and
 //   mesocyclone detections (141).
+//   Storm relative velocity (56): only the storm motion in its header (see relative.ts).
 //
 // Layout (NWS ICD 2620001): optional WMO header lines, an 18-byte message header,
 // a 102-byte product description block, then the symbology block, which is
@@ -12,6 +13,7 @@
 // MetPy-derived parser, trimmed to what the radar screen draws (see README.md, "Credits").
 //
 // Pure functions only, so the same code runs in the worker and in tests under Node.
+import type { TimedMotion } from './relative';
 
 export const PRODUCTS = {
   153: { name: 'Reflectivity', units: 'dBZ', maxRangeKm: 460, velocity: false, generic: false },
@@ -275,4 +277,19 @@ export function parseStormProduct(input: Uint8Array): StormProduct {
     p = end;
   }
   return result;
+}
+
+// ── storm motion, from the header of the radar's storm relative velocity (56) ──
+
+export function parseMeanMotion(input: Uint8Array): TimedMotion {
+  const start = messageStart(input);
+  const view = new DataView(input.buffer, input.byteOffset + start, input.byteLength - start);
+  const uhw = (n: number) => view.getUint16((n - 1) * 2);
+  const product = uhw(16);
+  if (product !== 56) throw new Error(`Not a storm relative velocity product: ${product}`);
+  const time = new Date((uhw(21) - 1) * 86_400_000 + view.getUint32((22 - 1) * 2) * 1000);
+  // tenths of a knot, and tenths of a degree the storms are moving FROM; zero speed when none are tracked
+  const knots = uhw(51) / 10;
+  const from = uhw(52) / 10;
+  return { time, motion: knots > 0 ? { bearing: (from + 180) % 360, kmh: knots * 1.852 } : null };
 }

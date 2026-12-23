@@ -2,13 +2,18 @@
 // Fetches and decodes radar data off the main thread so the map keeps moving:
 //   'scan': one Level 3 file
 //   'live': the newest lowest-tilt sweep from the Level 2 chunks feed
+//   'relative': a velocity scan already decoded, with the storms' motion taken out
 import { bunzip2 } from './bzip2';
 import type { Moment } from './level2';
 import { parseLevel3, type Level3 } from './level3';
 import { liveSweep } from './live';
 import { buildMesh } from './mesh';
+import { stormRelative, type MeanMotion } from './relative';
 
-export type WorkerRequest = { id: number; kind: 'scan'; url: string } | { id: number; kind: 'live'; site: string; moment: Moment };
+export type WorkerRequest =
+  | { id: number; kind: 'scan'; url: string }
+  | { id: number; kind: 'live'; site: string; moment: Moment }
+  | { id: number; kind: 'relative'; key: string; l3: Level3; motion: MeanMotion };
 
 // values the color scales draw transparent; leaving them out of the mesh saves memory
 const MIN_VALUE: Record<number, number> = { 153: 5, 94: 5, 161: 0.2 };
@@ -40,6 +45,8 @@ scope.onmessage = async (e: MessageEvent<WorkerRequest>) => {
       if (!response.ok) throw new Error(`Radar file returned ${response.status}`);
       const l3 = parseLevel3(new Uint8Array(await response.arrayBuffer()), (data) => bunzip2(data));
       send(req.id, req.url, l3);
+    } else if (req.kind === 'relative') {
+      send(req.id, req.key, stormRelative(req.l3, req.motion));
     } else {
       const live = await liveSweep(req.site, req.moment, (data) => bunzip2(data));
       const slot = `${req.site}:${req.moment}`;

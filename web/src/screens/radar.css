@@ -410,8 +410,30 @@
   height: 8px;
   border-radius: 3px;
 }
+/* the tilts, with velocity's storm relative switch beside them */
+.radar__tilts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.radar__tilts .choice {
+  flex: 1 1 auto;
+}
+.radar__tilts .radar__relative {
+  flex: 0 0 auto;
+}
 .radar__tilts .choice__option span {
   min-height: 34px;
+  font-size: var(--t-14);
+}
+.radar__note {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--haze);
+  font-size: var(--t-14);
+}
+.colorbar__motion {
+  color: var(--haze);
   font-size: var(--t-14);
 }
 .colorbar__title {

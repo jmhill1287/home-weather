@@ -110,6 +110,7 @@ Sun over home: a white house with the sun coming up behind the roof, on sky blue
   - Next 6 hours in 15-minute steps, or next 12 in hourly steps. Colors: radar colors, or rain and snow (IEM's green rain, blue snow, red freezing rain, purple sleet, with a legend). Rain and snow is the default from November through March. Both choices are remembered on the device.
   - Only the frame on screen, the one before it and the next two (four while playing, plus the first two for when the loop starts over) are on the map; playback waits up to 4 seconds for the next frame's tiles.
 - Velocity is shown in the person's wind unit and described in words ("12 mph away from the radar").
+- **Storm relative** is a switch inside Velocity, on the tilts' row so the panel stays short enough on a phone to leave home in view. It uses velocity's colors. The storm motion it takes out is always written above the color scale, and a tapped reading ends "relative to the storms". When the radar isn't tracking storms, the switch dims and a line says why.
 
 ## Severe mode (`screens/SevereScreen.tsx`)
 

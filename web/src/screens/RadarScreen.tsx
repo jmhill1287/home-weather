@@ -7,6 +7,7 @@ import { distanceKm } from '../lib/geo';
 import { useNow } from '../lib/hooks';
 import { useHomeSevere } from '../lib/severe';
 import { updateSettings, usePlace, useSettings } from '../lib/settings';
+import { compassWord } from '../lib/stormMotion';
 import { GeoLayer, type FeatureCollection } from '../map/GeoLayer';
 import { WarningLayer, WatchLayer } from '../map/layers';
 import { RADAR_ZOOM, WxMap } from '../map/WxMap';
@@ -15,6 +16,7 @@ import { forecastFrames, forecastKind, fromNow, PRECIP_TYPES, rampGradient, runA
 import { ForecastLayer } from '../radar/ForecastLayer';
 import { MosaicLayer } from '../radar/MosaicLayer';
 import { RadarLayer } from '../radar/RadarLayer';
+import { motionAt, tracking, type TimedMotion } from '../radar/relative';
 import { Scrubber } from '../radar/Scrubber';
 import { RADAR_SITES } from '../radar/sites';
 import {
@@ -23,11 +25,14 @@ import {
   hasLive,
   listScans,
   loadLive,
+  loadMotions,
+  loadRelative,
   loadScan,
   loadStorm,
   MOSAIC_MINUTES,
   mosaicValid,
   productCode,
+  relativeKey,
   type ForecastKind,
   type ProductLetter,
   type Scan,
@@ -56,6 +61,7 @@ const SPANS: [Span, string][] = [
   ['radar', 'Radar'],
   ['forecast', 'Forecast'],
 ];
+const NO_MOTIONS: TimedMotion[] = [];
 const AGE_CLASS = { fresh: '', stale: ' radar__age--stale', old: ' radar__age--old' };
 
 /** Load scans in the background, newest first, and hand back the ones that are ready (oldest first). */
@@ -85,6 +91,42 @@ function useScans(refs: ScanRef[] | undefined) {
   }, [keys]);
   const scans = (refs ?? []).map((r) => loaded.get(r.key)).filter((s): s is Scan => !!s);
   return { scans, error };
+}
+
+/** Storm relative versions of velocity scans, by the original scan's key, newest computed first. */
+function useRelative(scans: Scan[], motions: TimedMotion[], enabled: boolean) {
+  const [ready, setReady] = useState<Map<string, Scan>>(new Map());
+  const [error, setError] = useState<string | null>(null);
+  const jobs = enabled
+    ? scans.flatMap((scan) => {
+        const motion = motionAt(motions, scan.l3.time);
+        return motion ? [{ scan, motion, key: relativeKey(scan, motion) }] : [];
+      })
+    : [];
+  useEffect(() => {
+    let cancelled = false;
+    setError(null);
+    (async () => {
+      for (const job of [...jobs].reverse()) {
+        try {
+          const relative = await loadRelative(job.scan, job.motion);
+          if (cancelled) return;
+          // keep only scans still in the loop; an older version stays up until its replacement is ready
+          setReady((prev) => {
+            const kept = [...prev].filter(([key]) => scans.some((s) => s.key === key));
+            return new Map(kept).set(job.scan.key, relative);
+          });
+        } catch (err) {
+          if (!cancelled) setError((err as Error).message);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobs.map((j) => j.key).join('|')]);
+  return { ready, error };
 }
 
 /** The newest storm product issued no later than the scan being shown. */
@@ -183,6 +225,28 @@ export default function RadarScreen() {
   const newestArchived = archived.at(-1)?.l3.time.getTime() ?? 0;
   const liveScan = liveEnabled && live.data && live.data.l3.time.getTime() > newestArchived + 30_000 ? live.data : null;
   const scans = liveScan ? [...archived, liveScan] : archived;
+
+  // ── storm relative velocity: the same scans with the storms' own motion taken out
+  const [wantRelative, setWantRelative] = useState(false);
+  const motions = useQuery({
+    queryKey: ['storm-motions', site],
+    queryFn: () => loadMotions(site, LOOP_LENGTH),
+    enabled: letter === 'G',
+    refetchInterval: fast ? 30_000 : MIN,
+  });
+  // while another tilt's list loads, go by the newest motion so the switch doesn't flicker
+  const newestVelocity = refs.data?.at(-1)?.time ?? motions.data?.at(-1)?.time;
+  const canBeRelative = !!motions.data && !!newestVelocity && tracking(motions.data, newestVelocity);
+  const relative = letter === 'G' && wantRelative && canBeRelative;
+  /** why storm relative can't be turned on */
+  const noMotion = motions.data
+    ? canBeRelative || !newestVelocity
+      ? null
+      : `${site} isn’t tracking any storms, so storm relative is off`
+    : motions.error
+      ? 'Storm relative is off: the storm motion didn’t load'
+      : null;
+  const { ready: relativeScans, error: relativeError } = useRelative(scans, motions.data ?? NO_MOTIONS, relative);
 
   // ── mosaic
   const valid = useQuery({ queryKey: ['mosaic-valid'], queryFn: mosaicValid, enabled: !siteMode, refetchInterval: MIN });
@@ -285,12 +349,16 @@ export default function RadarScreen() {
 
   const info = PRODUCT_INFO[letter];
   const palette = info.palette;
+  const name = relative ? 'Storm relative velocity' : info.name;
   const windUnit = WIND_LABEL[settings.wind];
   const toUnit = (ms: number) => Math.round(kmhToUnit(ms * 3.6, settings.wind));
 
   const warnings = useWarnings();
   const watches = useWatches();
-  const scan = siteMode ? (scans[pastCurrent] ?? null) : null;
+  const measured = siteMode ? (scans[pastCurrent] ?? null) : null;
+  // the loop keeps its place when switching; a frame not computed yet is blank for a moment
+  const scan = relative ? ((measured && relativeScans.get(measured.key)) ?? null) : measured;
+  const stormMotion = relative && measured ? motionAt(motions.data!, measured.l3.time) : null;
   const ringData = useMemo(() => (siteInfo ? rings(siteInfo.lat, siteInfo.lon) : null), [siteInfo]);
 
   // storm tracks, TVS and mesocyclones matched to the scan on screen
@@ -303,13 +371,13 @@ export default function RadarScreen() {
   const describe = (value: number | null, rangeFolded: boolean) => {
     if (rangeFolded) return { title: 'Range folded', detail: 'The radar can’t measure velocity here', color: '#7b3fbf' };
     if (value == null) return null;
-    const detail = `${info.name} at ${elevation}`;
+    const detail = `${name} at ${elevation}`;
     const color = hex(colorAt(palette, value));
     switch (letter) {
       case 'G': {
         const speed = toUnit(Math.abs(value));
         const title = speed === 0 ? `0 ${windUnit}` : `${speed} ${windUnit} ${value < 0 ? 'toward' : 'away from'} the radar`;
-        return { title, detail, color };
+        return { title: relative ? `${title}, relative to the storms` : title, detail, color };
       }
       case 'C':
         return { title: value.toFixed(2), detail: value < 0.8 ? `${detail}. Low values can mean debris or non-weather targets` : detail, color };
@@ -369,11 +437,12 @@ export default function RadarScreen() {
   );
 
   const loading = siteMode ? !scans.length : !valid.data;
+  const manyTilts = !!tilts.data && tilts.data.length > 1;
   const noTilts = siteMode && tilts.data && tilts.data.length === 0;
   const problem = noTilts
     ? `${site} isn’t sending ${info.name.toLowerCase()} right now`
     : siteMode
-      ? ((refs.error as Error | null)?.message ?? scanError)
+      ? ((refs.error as Error | null)?.message ?? scanError ?? (relative ? relativeError : null))
       : (valid.error as Error | null)?.message;
   const forecastProblem = future != null && run.error && !run.data ? (run.error as Error).message : null;
   const timeLabel = shownTime
@@ -386,7 +455,7 @@ export default function RadarScreen() {
         <MosaicLayer valid={valid.data} frame={inFuture ? -1 : current} visible={!siteMode} />
         <RadarLayer
           scan={scan}
-          loopKeys={scans.map((s) => s.key)}
+          loopKeys={(relative ? [...relativeScans.values()] : scans).map((s) => s.key)}
           palette={palette}
           visible={siteMode && !inFuture}
           describe={describe}
@@ -475,16 +544,37 @@ export default function RadarScreen() {
           <Segmented<Mode> legend="Radar product" hideLegend name="radar-mode" value={mode} options={MODES} onChange={setMode} />
         )}
 
-        {!compact && siteMode && !inFuture && tilts.data && tilts.data.length > 1 && (
+        {!compact && siteMode && !inFuture && (manyTilts || letter === 'G') && (
           <div className="radar__tilts">
-            <Segmented<string>
-              legend="Elevation"
-              hideLegend
-              name="radar-tilt"
-              value={String(tilt)}
-              options={tilts.data.map((t) => [String(t), t === 0 ? 'Lowest tilt' : `Tilt ${t + 1}`])}
-              onChange={(t) => setTiltFor({ ...tiltFor, [letter]: Number(t) })}
-            />
+            {manyTilts && (
+              <Segmented<string>
+                legend="Elevation"
+                hideLegend
+                name="radar-tilt"
+                value={String(tilt)}
+                options={tilts.data!.map((t) => [String(t), t === 0 ? 'Lowest tilt' : `Tilt ${t + 1}`])}
+                onChange={(t) => setTiltFor({ ...tiltFor, [letter]: Number(t) })}
+              />
+            )}
+            {letter === 'G' && (
+              <div className="choice__options radar__relative">
+                <label className="choice__option">
+                  <input
+                    type="checkbox"
+                    checked={relative}
+                    disabled={!canBeRelative}
+                    aria-describedby={noMotion ? 'radar-no-motion' : undefined}
+                    onChange={(e) => setWantRelative(e.target.checked)}
+                  />
+                  <span>Storm relative</span>
+                </label>
+              </div>
+            )}
+            {letter === 'G' && noMotion && (
+              <p id="radar-no-motion" className="radar__note">
+                {noMotion}
+              </p>
+            )}
           </div>
         )}
 
@@ -522,7 +612,7 @@ export default function RadarScreen() {
             {inFuture ? (
               <span className="radar__ago radar__ago--forecast">{compact ? 'Forecast' : fromNow(shownTime, now)}</span>
             ) : compact ? (
-              <span className="radar__ago">{siteMode ? info.name : 'Mosaic'}</span>
+              <span className="radar__ago">{relative ? 'Storm relative' : siteMode ? info.name : 'Mosaic'}</span>
             ) : (
               shownTime && current !== pastLast && !awaitingForecast && <span className="radar__ago">{age(shownTime, now)}</span>
             )}
@@ -591,10 +681,15 @@ export default function RadarScreen() {
         ) : siteMode ? (
           <div className="colorbar">
             <span className="colorbar__title">
-              {info.name}
+              {name}
               {elevation && ` at ${elevation}`}
               {showingLive && <span className="radar__live">Live, Level 2</span>}
             </span>
+            {stormMotion && (
+              <span className="colorbar__motion">
+                Storms moving {compassWord(stormMotion.bearing)} at {Math.round(kmhToUnit(stormMotion.kmh, settings.wind))} {windUnit}
+              </span>
+            )}
             <span className="colorbar__ramp" style={{ background: cssGradient(palette) }} aria-hidden="true" />
             <span className="colorbar__ticks">
               {palette.ticks.map((t) => (

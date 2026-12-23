@@ -1,9 +1,10 @@
 // Real-time lowest tilt from the Level 2 chunks feed (unidata-nexrad-level2-chunks).
 //
 // Each radar writes a volume folder (numbered 1–999, wrapping) and adds a chunk of
-// about 120 radials every few seconds, so the lowest tilt is complete about 35 s
-// (reflectivity) to 60 s (velocity) after the scan starts, minutes ahead of the
-// Level 3 files. Runs in the worker; keeps what it has already downloaded.
+// about 120 radials every few seconds, so the lowest tilt's reflectivity and dual-pol
+// sweep is complete about 35 s after the scan starts, ahead of the Level 3 files.
+// Velocity isn't taken from here (see LIVE_MOMENT in source.ts).
+// Runs in the worker; keeps what it has already downloaded.
 import { buildSweep, readRadials, splitTilts, type Moment, type Radial } from './level2';
 import type { Level3 } from './level3';
 
@@ -64,8 +65,8 @@ async function fill(site: string, session: Session, bunzip2: (d: Uint8Array) => 
     if (!response.ok) break;
     session.radials.push(...readRadials(new Uint8Array(await response.arrayBuffer()), bunzip2));
     session.fetched.add(key);
-    // stop once the lowest reflectivity and velocity sweeps are both complete
-    if (lowestTilt(session.radials, 'REF') && lowestTilt(session.radials, 'VEL')) {
+    // stop once the lowest sweep is complete; dual-pol comes with reflectivity
+    if (lowestTilt(session.radials, 'REF')) {
       session.lowestDone = true;
       break;
     }
